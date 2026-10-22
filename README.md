@@ -1,14 +1,10 @@
 # CodeTogether
 
-A collaborative code editor project for small groups working in **Python, C++, and Java**.
+A web-based code-editor frontend for **Python, C++, and Java**, built as a B.Tech Computer Science major project.
 
-CodeTogether is being built as a B.Tech Computer Science major project.
-
-> **Development status: local frontend prototype.** The editor, workspace management, and browser draft saving work today. Authentication, real-time collaboration, server persistence, and code execution are still planned. The **Run** button is disabled, and the output examples are explicitly labelled UI previews.
+> **Current status: local frontend prototype.** Editing, workspace management, and browser draft saving work. Authentication, multi-user synchronization, server persistence, and code execution are not connected. The **Run** button is disabled, and output examples are explicitly labelled UI previews.
 
 ## Preview
-
-### Editor workspace
 
 ![CodeTogether local editor with source, standard input, and result panels](docs/screenshots/workspace.png)
 
@@ -25,28 +21,24 @@ CodeTogether is being built as a B.Tech Computer Science major project.
 
 </details>
 
-## Features available now
+## Features
 
-| Area | Implemented features |
+| Area | Available features |
 | --- | --- |
-| Code editor | Monaco Editor, Python/C++/Java syntax highlighting, line numbers, indentation, find and replace, and local undo/redo |
-| Local workspaces | Create, search, and switch workspaces; each workspace keeps its own source code and standard input |
+| Code editor | Monaco Editor, syntax highlighting, line numbers, indentation, find and replace, and local undo/redo |
+| Local workspaces | Create, search, and switch workspaces with independent source code and standard input |
 | Language profiles | Python with `main.py`, C++17 with `main.cpp`, and Java with `Main.java` |
-| Draft saving | Debounced saving in browser storage, recovery after refresh, and visible saving/error states |
+| Draft saving | Browser storage, recovery after refresh, and visible saving/error states |
 | Recovery safeguards | Validation of saved data; malformed drafts and detected changes from another tab pause saving until explicitly resolved |
-| Input and result interface | Standard input field; Output, Errors, and Details tabs; labelled queued/running/success/compile-error/time-limit examples |
-| Source snapshots | Capture and inspect the source/input associated with a UI example, even after the current editor changes |
-| Editor preferences | Adjustable font size, word wrap, and focus mode |
-| File actions | Copy source to the clipboard or download the active source file |
+| Input and result interface | Standard input; Output, Errors, and Details tabs; labelled example execution states |
+| Source snapshots | Inspect the source and input captured for a UI example after the current editor changes |
+| Preferences | Adjustable font size, word wrap, and focus mode |
+| File actions | Copy source to the clipboard or download the active file |
 | Interface | Dark theme, responsive layout, keyboard-operable result tabs, and dialogs with focus management |
 
-**Language profiles currently support editing only.** No compiler or interpreter is connected. C++17 is the intended C++ profile; actual runtime versions will be selected and verified during execution integration.
-
-The participant and invitation controls explain the upcoming collaboration flow. They do not create online rooms or connect other users.
+Language profiles support **editing only**. No compiler or interpreter is connected. Participant and invitation controls do not connect other users.
 
 ## Technology stack
-
-### Implemented
 
 | Layer | Technology |
 | --- | --- |
@@ -60,29 +52,11 @@ The participant and invitation controls explain the upcoming collaboration flow.
 
 Monaco and its editor worker are bundled with the application. The interface optionally requests DM Sans from Google Fonts and falls back to system fonts.
 
-## How it works
-
-### Current frontend
-
-```text
-Keyboard / workspace controls
-             |
-             v
-     React application state
-        |              |
-        v              v
-   Monaco Editor   Browser draft storage
-
-Preview state selector --> labelled sample result + captured source/input
-
-Run --> disabled until backend execution is connected
-```
-
 ## Run locally
 
 ### Requirements
 
-- **Node.js 22.12 or newer**. Node.js 24 was used to verify this milestone.
+- **Node.js 22.12 or newer**. Node.js 24 was used for verification.
 - **npm**, included with Node.js.
 - A modern desktop browser.
 
@@ -102,7 +76,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-No database, Docker installation, OAuth credentials, or execution service is required for the current frontend.
+The frontend requires no database, Docker installation, OAuth credentials, or execution service.
 
 ### Try the prototype
 
@@ -125,9 +99,9 @@ The preview selector does not evaluate your program.
 | `npm run build` | Type-check and build into `apps/web/dist` |
 | `npm run preview` | Serve the production build locally, normally on port 4173 |
 
-The frontend milestone was verified on **22 October 2026**: eight model tests passed, TypeScript and the production build passed, and manual browser checks covered editing, recovery, workspace navigation, sample results, dialogs, and responsive layouts.
+The frontend was verified on **22 October 2026**: eight model tests passed, TypeScript and the production build passed, and manual browser checks covered editing, recovery, navigation, sample results, dialogs, and responsive layouts.
 
-The build currently reports a large Monaco bundle warning. Full cross-browser testing, a complete accessibility audit, multi-user correctness tests, and execution security tests remain future work.
+The build reports a large Monaco bundle warning. These checks do not establish production performance, complete browser/accessibility coverage, collaboration correctness, or execution security.
 
 See [verification notes](docs/verification.md) for the checks and their limits.
 
@@ -159,23 +133,17 @@ CodeTogether/
 └── README.md
 ```
 
-## Current limits and local data
+## Local data and limitations
 
-- Drafts and preferences are saved under `codetogether.local.v1` in this browser's local storage. Another browser, browser profile, or origin has separate data.
+- Drafts and preferences use the `codetogether.local.v1` browser storage key. Another browser, profile, or origin has separate data.
 - Clearing site data removes drafts. Download important files as an independent copy.
-- Use one active editing tab. Detected external storage changes pause saving; the prototype does not merge browser tabs or devices.
+- Use one active editing tab. External storage changes pause saving; the prototype does not merge edits across tabs or devices.
 - Each source file is limited to **64 KiB** and standard input to **16 KiB**, measured in UTF-8 bytes.
-- Up to **12 local workspaces** are supported. This is unrelated to the future three-person room cap.
+- Up to **12 local workspaces** are supported.
 - The layout adapts to narrow screens, but a desktop browser is the intended coding environment.
-- Local storage is not server persistence, account authentication, or a secret store.
-- No submitted code is executed in this milestone.
-
-## Repository contents
-
-Commit source files, documentation, screenshots, package manifests, and `package-lock.json`.
-
-The included `.gitignore` excludes installed dependencies, build output, local environment files, generated TypeScript metadata, scratch work, and root-level video/archive files. Personal recordings are not application assets.
+- Browser storage provides neither server persistence nor account authentication.
+- No submitted code is executed.
 
 ## License
 
-A project license has not been selected yet. This repository does not currently claim an MIT or other open-source license. Dependencies retain their respective licenses.
+A project license has not been selected. This repository does not currently claim an MIT or other open-source license. Dependencies retain their respective licenses.
