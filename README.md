@@ -4,7 +4,7 @@ A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL
 
 **Current status:** local editing, browser draft recovery, database-backed authentication, explicit provider linking, logout, and session recovery have been verified locally. Shared editing and code execution are not connected; the Run button is disabled and result examples are labelled UI previews.
 
-## Features
+## Current features
 
 - Monaco Editor with syntax highlighting, indentation, find/replace, and local undo/redo.
 - Create, search, and switch local workspaces with independent source code and standard input.
