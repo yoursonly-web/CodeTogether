@@ -32,7 +32,7 @@ export function AccountDialog({ auth, onClose }: { auth: AccountState; onClose: 
       <div className="social-buttons">{(['google', 'github'] as Provider[]).map(provider => <button key={provider} className="button social-button" disabled={Boolean(auth.pending) || !auth.providers[provider]} onClick={() => { void auth.social(provider); }}>{auth.pending === provider ? <LoaderCircle size={19} className="spin" /> : provider === 'github' ? <Github size={19} /> : <span className="google-letter">G</span>}Continue with {provider === 'google' ? 'Google' : 'GitHub'}{!auth.providers[provider] && <small>Not configured</small>}</button>)}</div>
       {(!auth.providers.google || !auth.providers.github) && <p className="field-hint">A disabled provider has not been configured by the application owner yet.</p>}
     </>}
-    <div className="dialog-note account-draft-note"><HardDrive size={16} /><span>Drafts belong to this browser, not the signed-in account. Everyone using this browser profile can access them. Signing in does not upload them.</span></div>
+    <div className="dialog-note account-draft-note"><HardDrive size={16} /><span>Guest drafts stay in this browser and are never uploaded automatically. Account workspaces are stored separately. Unsaved account edits use recovery storage in this tab; sign in to the same account to recover them.</span></div>
     <div className="dialog-actions"><button className="button primary" onClick={onClose}>{user ? 'Back to editor' : 'Continue in local editor'}</button></div>
   </Dialog>;
 }

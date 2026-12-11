@@ -31,3 +31,13 @@ Thumbs.db
 # Local database binaries, data, credentials and logs
 /.runtime/
 *.log
+
+# Private documentation: only the root README is public.
+/docs/
+/notes/
+/architecture/
+*.md
+!/README.md
+*verification*.txt
+*implementation-notes*.*
+*development-notes*.*

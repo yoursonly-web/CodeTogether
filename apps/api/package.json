@@ -8,8 +8,8 @@
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "build": "tsc -p tsconfig.json && node scripts/copy-migrations.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test tests/unit.test.ts",
-    "test:integration": "node --env-file-if-exists=../../.env --import tsx --test tests/integration.test.ts",
+    "test": "node --import tsx --test tests/unit.test.ts tests/workspaces.unit.test.ts",
+    "test:integration": "node --env-file-if-exists=../../.env --import tsx --test tests/integration.test.ts tests/workspaces.integration.test.ts",
     "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/db/migrate.ts",
     "db:generate": "node --env-file-if-exists=../../.env --import tsx src/db/generate.ts"
   },

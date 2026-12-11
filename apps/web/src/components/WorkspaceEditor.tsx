@@ -6,9 +6,10 @@ import { Code2, LoaderCircle } from 'lucide-react';
 import { byteLength, LANGUAGES, MAX_SOURCE_BYTES } from '../model';
 import type { Settings, Workspace } from '../model';
 
-export function WorkspaceEditor({ workspace, settings, onChange, onCursor, onLimit }: {
-  workspace: Workspace; settings: Settings; onChange: (code: string) => void;
+export function WorkspaceEditor({ workspace, settings, onChange, onCursor, onLimit, readOnly = false }: {
+  workspace: Workspace; settings: Settings; onChange: (code: string) => boolean;
   onCursor: (line: number, column: number) => void; onLimit: () => void;
+  readOnly?: boolean;
 }) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursorRef = useRef<IDisposable | null>(null);
@@ -35,10 +36,14 @@ export function WorkspaceEditor({ workspace, settings, onChange, onCursor, onLim
         onLimit();
         return;
       }
-      onChange(next);
+      if (next !== currentCode.current && (readOnly || !onChange(next))) {
+        // Restore model changes rejected during a loading/options transition.
+        editorRef.current?.setValue(currentCode.current);
+      }
     }}
     loading={<div className="editor-loading"><Code2 size={29} /><span><LoaderCircle size={14} className="spin" /> Getting your editor ready</span></div>}
     options={{
+      readOnly,
       fontFamily: '"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, monospace',
       fontSize: settings.fontSize,
       lineHeight: 25,

@@ -10,7 +10,7 @@
     "dev": "concurrently --kill-others --names web,api \"npm run dev:web\" \"npm run dev:api\"",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "node --experimental-strip-types --test tests/model.test.mjs && npm run test --workspace @codetogether/api",
+    "test": "node --experimental-strip-types --test tests/model.test.mjs tests/workspace-sync.test.mjs && npm run test --workspace @codetogether/api",
     "preview": "npm run preview --workspace @codetogether/web",
     "dev:web": "npm run dev --workspace @codetogether/web",
     "dev:api": "npm run dev --workspace @codetogether/api",

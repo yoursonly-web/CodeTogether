@@ -439,3 +439,6 @@ kbd { font: 9px/18px var(--mono); color: #a4b4c3; padding: 0 5px; border: 1px so
 .profile-summary > div { min-width: 0; }
 .profile-summary p { overflow-wrap: anywhere; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+
+.account-workspace-controls { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 10px; padding: 12px 0; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+.account-workspace-controls > span { flex: 1; min-width: 180px; font-size: 12px; }

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createAuthClient } from 'better-auth/react';
 
-export type Provider = 'google' | 'github';
-export interface AccountUser { id: string; name: string; email: string; emailVerified: boolean; image: string | null }
-interface Account { user: AccountUser; providers: Provider[]; expiresAt: string }
-type AccountStatus = 'checking' | 'guest' | 'authenticated' | 'unavailable';
+import { checkAccount } from './account-session';
+import type { Account, AccountStatus, Provider } from './account-session';
+export type { AccountUser, Provider } from './account-session';
 const client = createAuthClient({ baseURL: window.location.origin });
 
 const messages: Record<string, string> = {
@@ -29,6 +28,7 @@ export function authErrorMessage(code?: string) {
 export function useAccount() {
   const [status, setStatus] = useState<AccountStatus>('checking');
   const [account, setAccount] = useState<Account | null>(null);
+  const verifiedAccount = useRef<Account | null>(null);
   const [providers, setProviders] = useState<Record<Provider, boolean>>({ google: false, github: false });
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -42,20 +42,17 @@ export function useAccount() {
     controller.current = current;
     const timeout = window.setTimeout(() => current.abort(), 6000);
     try {
-      const [profile, configured] = await Promise.all([
-        fetch('/api/me', { credentials: 'include', cache: 'no-store', signal: current.signal }),
-        fetch('/api/auth/providers', { credentials: 'include', cache: 'no-store', signal: current.signal }),
+      const [session, configured] = await Promise.all([
+        checkAccount(verifiedAccount.current, fetch, current.signal),
+        fetch('/api/auth/providers', { credentials: 'include', cache: 'no-store', signal: current.signal }).catch(() => null),
       ]);
-      if (!configured.ok || (!profile.ok && profile.status !== 401)) throw new Error();
-      const available = await configured.json() as Record<Provider, boolean>;
-      const currentAccount = profile.ok ? await profile.json() as Account : null;
+      const available = configured?.ok ? await configured.json().catch(() => null) as Record<Provider, boolean> | null : null;
       if (controller.current !== current) return;
-      setProviders({ google: available.google === true, github: available.github === true });
-      setAccount(currentAccount);
-      setStatus(currentAccount ? 'authenticated' : 'guest');
+      if (available) setProviders({ google: available.google === true, github: available.github === true });
+      verifiedAccount.current = session.account;
+      setAccount(session.account); setStatus(session.status);
     } catch {
       if (controller.current !== current) return;
-      setAccount(null);
       setStatus('unavailable');
     } finally { window.clearTimeout(timeout); }
   }, []);
@@ -107,7 +104,7 @@ export function useAccount() {
     try {
       const response = await client.signOut();
       if (response.error) throw new Error();
-      setAccount(null); setStatus('guest');
+      verifiedAccount.current = null; setAccount(null); setStatus('guest');
       setNotice('You are signed out. Browser drafts remain on this device.');
       channel.current?.postMessage('changed');
       await refresh();

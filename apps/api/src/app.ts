@@ -4,6 +4,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import type { Pool } from 'pg';
 import { createAuth, publicUser } from './auth.js';
 import type { Config } from './config.js';
+import { registerWorkspaceRoutes } from './workspaces.js';
 
 export function safeRequestLog(request: { method: string; url: string; id: string }) {
   return { method: request.method, path: request.url.split('?')[0], requestId: request.id };
@@ -48,6 +49,11 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
     if (!current) return reply.code(401).send({ error: 'Sign in to access your account.', code: 'UNAUTHENTICATED' });
     const accounts = await pool.query<{ providerId: string }>('SELECT "providerId" FROM "account" WHERE "userId" = $1', [current.user.id]);
     return { user: publicUser(current.user), providers: accounts.rows.map(row => row.providerId).filter(id => id === 'google' || id === 'github'), expiresAt: current.session.expiresAt };
+  });
+
+  await registerWorkspaceRoutes(app, pool, config.origin, async request => {
+    const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
+    return current?.user.id ?? null;
   });
 
   const authPaths = new Map([

@@ -2,7 +2,7 @@
 
 A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL backend and Google/GitHub sign-in.
 
-**Current status:** local editing, browser draft recovery, database-backed authentication, explicit provider linking, logout, and session recovery have been verified locally. Shared editing and code execution are not connected; the Run button is disabled and result examples are labelled UI previews.
+**Current status:** Phase 3 database-backed workspaces are implemented and acceptance-tested. The project owner confirmed all manual acceptance tests passed on 11 December 2026. Automated verification covers the workspace APIs, authentication boundaries, autosave, version conflicts and recovery. Shared editing and code execution are not implemented; Run is disabled and result examples are labelled previews.
 
 ## Current features
 
@@ -16,6 +16,7 @@ A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL
 - Explicitly connect both providers to one account using the same verified email.
 - Server-side logout, protected profile access, origin checks, and request limits.
 - PostgreSQL migrations with transactions, checksums, and migration locking.
+- Personal account workspaces backed by PostgreSQL, with debounced autosaving, rename/delete, explicit guest-draft import, and version-conflict recovery.
 
 Language profiles currently support **editing only**. No compiler or interpreter runs submitted code.
 
@@ -179,7 +180,7 @@ Signing in **does not upload browser drafts or attach them to an account**. Othe
 | `npm run dev:web` | Start only the frontend |
 | `npm run dev:api` | Start only the development API |
 | `npm run db:migrate` | Apply pending versioned migrations without resetting the database |
-| `npm test` | Run frontend-model and backend unit tests |
+| `npm test` | Run frontend model/session/synchronization and backend unit tests |
 | `npm run test:integration` | Run PostgreSQL integration tests against TEST_DATABASE_URL |
 | `npm run typecheck` | Check frontend and backend TypeScript |
 | `npm run build` | Build the frontend and backend, including migration SQL |
@@ -196,28 +197,19 @@ Build output is in `apps/web/dist` and `apps/api/dist`. Vite preview is a static
 | `GET /api/auth/providers` | Reports configured providers without revealing credentials |
 | `GET /api/me` | Returns the signed-in profile; returns 401 when signed out |
 
-## Verification
+## Quality checks
 
-Verified locally on **30 October 2026**:
+Run the unit tests, PostgreSQL integration tests, TypeScript checks and production builds using the commands above. Integration tests use the separate test database and simulated provider responses; they do not replace real provider sign-in checks.
 
-- Eight frontend-model tests and six backend unit tests passed.
-- Thirteen PostgreSQL integration scenarios passed.
-- TypeScript checks and both production builds passed.
-- The owner confirmed real Google login, GitHub linking, logout, independent GitHub re-login, and refresh recovery in their system browser.
-- Database and safe request-log checks confirmed linked identities, active sessions, and zero retained identity tokens.
-
-Automated provider exchanges use simulated responses. Live browser outcomes are reported by the owner and checked against database/server evidence. The existing large Monaco bundle warning remains.
-
-More detail: [backend setup](docs/backend-setup.md), [authentication verification](docs/auth-verification.md), and [frontend verification](docs/verification.md).
+The project owner confirmed manual acceptance of workspace creation, renaming and deletion; persistence after refresh and logout/login; different-account isolation; guest import and separation; Python, C++ and Java profiles; font size, word wrap and Focus Mode; copy/download controls; both conflict recovery options; and authenticated backend outage recovery.
 
 ## Project structure
 
 ```text
 apps/web/        React interface, Monaco, browser drafts, and account controls
 apps/api/        Fastify API, authentication, SQL migrations, and backend tests
-tests/           Frontend data-model tests
+tests/           Frontend model, session, routing, and synchronization tests
 scripts/         Local database helpers
-docs/            Setup and verification documentation
 .env.example     Placeholder-only configuration template
 ```
 
@@ -226,6 +218,10 @@ docs/            Setup and verification documentation
 - Source files are limited to 64 KiB and standard input to 16 KiB, measured in UTF-8 bytes.
 - Up to 12 browser-local workspaces are supported.
 - Browser drafts do not synchronize between accounts, devices, or tabs.
+- Unsaved account recovery is scoped to the browser tab and account; download recovery copies before closing a tab. Saved account workspaces persist in PostgreSQL.
+- Failed saves require explicit Retry save after connectivity returns; restarting PostgreSQL alone does not persist edits. Same-version recovery permits retry; changed versions require conflict recovery.
+- Account lists have no pagination and use sequential detail reads. There is no account storage quota or creation idempotency key; a timed-out creation can require a list refresh to avoid a duplicate copy.
+- Tab recovery is unencrypted browser storage and can be blocked or full. A cold page must verify the session before displaying recovered account work.
 - Shared rooms, live cursors, and collaborative editing are not connected.
 - No submitted code is compiled or executed.
 - Desktop browsers are the intended coding environment; a responsive layout does not establish full mobile-editor support.
