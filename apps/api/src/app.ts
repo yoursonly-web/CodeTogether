@@ -6,6 +6,7 @@ import { createAuth, publicUser } from './auth.js';
 import type { Config } from './config.js';
 import { registerWorkspaceRoutes } from './workspaces.js';
 import { registerSharingRoutes } from './collaboration/routes.js';
+import { registerRealtime } from './collaboration/realtime.js';
 
 export function safeRequestLog(request: { method: string; url: string; id: string }) {
   return { method: request.method, path: request.url.split('?')[0].replace(/[A-Za-z0-9_-]{43,}/g, '[redacted]'), requestId: request.id };
@@ -37,6 +38,10 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
     if (status >= 500) request.log.error({ requestId: request.id }, 'Request could not be completed.');
     return reply.code(status).send({ error: status >= 500 ? 'Service temporarily unavailable.' : 'Request could not be accepted.', code: status >= 500 ? 'SERVICE_UNAVAILABLE' : 'INVALID_REQUEST', requestId: request.id });
   });
+  const realtime = await registerRealtime(app, pool, config.origin, async request => {
+    const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
+    return current ? { userId: current.user.id, sessionId: current.session.id, expiresAt: new Date(current.session.expiresAt).getTime() } : null;
+  }, config.realtimeLimits);
 
   app.get('/api/health', async () => ({ status: 'ok', service: 'codetogether-api' }));
   app.get('/api/ready', async (_request, reply) => {
@@ -60,7 +65,7 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
   await registerSharingRoutes(app, pool, config.origin, async request => {
     const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
     return current ? { userId: current.user.id, sessionId: current.session.id } : null;
-  }, config.documentLimits);
+  }, config.documentLimits, id => realtime.revalidateWorkspace(id));
 
   const authPaths = new Map([
     ['/sign-in/social', 'POST'], ['/link-social', 'POST'], ['/sign-out', 'POST'],
@@ -70,6 +75,7 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
     method: ['GET', 'POST'], url: '/api/auth/*',
     async handler(request, reply) {
       const pathname = new URL(request.url, config.origin).pathname.slice('/api/auth'.length);
+      const signingOut = pathname === '/sign-out' ? await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } }) : null;
       if (authPaths.get(pathname) !== request.method) return reply.code(404).send({ error: 'Endpoint not available.' });
       if (request.method === 'POST' && request.headers.origin !== config.origin) return reply.code(403).send({ error: 'Request origin is not allowed.', code: 'UNTRUSTED_ORIGIN' });
       if ((pathname === '/sign-in/social' || pathname === '/link-social') && request.body && typeof request.body === 'object' && 'idToken' in request.body) {
@@ -88,9 +94,10 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
       reply.code(upstream.status);
       for (const [key, value] of upstream.headers) if (key.toLowerCase() !== 'set-cookie') reply.header(key, value);
       const cookies = upstream.headers.getSetCookie();
+      if (signingOut && upstream.ok) realtime.closeSession(signingOut.session.id);
       if (cookies.length) reply.header('set-cookie', cookies);
       return reply.send(await upstream.text());
     },
   });
-  return { app, auth };
+  return { app, auth, realtime };
 }

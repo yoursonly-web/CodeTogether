@@ -8,22 +8,25 @@
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "build": "tsc -p tsconfig.json && node scripts/copy-migrations.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test tests/unit.test.ts tests/workspaces.unit.test.ts tests/collaboration.unit.test.ts tests/documents.unit.test.ts tests/worker-reliability.test.ts",
-    "test:integration": "node --env-file-if-exists=../../.env --import tsx --test tests/integration.test.ts tests/workspaces.integration.test.ts tests/collaboration.integration.test.ts tests/sharing.integration.test.ts tests/persistence.integration.test.ts",
+    "test": "node --import tsx --test tests/unit.test.ts tests/workspaces.unit.test.ts tests/collaboration.unit.test.ts tests/documents.unit.test.ts tests/worker-reliability.test.ts tests/realtime.unit.test.ts",
+    "test:integration": "node --env-file-if-exists=../../.env --import tsx --test tests/integration.test.ts tests/workspaces.integration.test.ts tests/collaboration.integration.test.ts tests/sharing.integration.test.ts tests/persistence.integration.test.ts tests/realtime.integration.test.ts",
     "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/db/migrate.ts",
     "db:generate": "node --env-file-if-exists=../../.env --import tsx src/db/generate.ts"
   },
   "dependencies": {
     "@fastify/rate-limit": "11.2.1",
+    "@fastify/websocket": "11.3.8",
     "better-auth": "1.7.14",
     "fastify": "5.12.7",
-    "pg": "8.23.1",
     "lib0": "0.2.121",
+    "pg": "8.23.1",
+    "ws": "8.23.3",
     "yjs": "13.6.29"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.0",
+    "@types/ws": "8.18.2",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   }

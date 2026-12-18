@@ -1,5 +1,7 @@
 import { readDocumentLimits, type DocumentLimits } from './collaboration/documents.js';
+import { readRealtimeLimits, type RealtimeLimits } from './collaboration/realtime.js';
 export interface Config {
+  realtimeLimits?: RealtimeLimits;
   documentLimits?: DocumentLimits;
   nodeEnv: 'development' | 'test' | 'production';
   port: number;
@@ -40,5 +42,5 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const google = provider('GOOGLE');
   const github = provider('GITHUB');
   if (nodeEnv === 'production' && (!google || !github)) throw new Error('Both OAuth providers must be configured in production.');
-  return { nodeEnv: nodeEnv as Config['nodeEnv'], port, origin: origin.origin, databaseUrl, secret, google, github, documentLimits: readDocumentLimits(env) };
+  return { nodeEnv: nodeEnv as Config['nodeEnv'], port, origin: origin.origin, databaseUrl, secret, google, github, documentLimits: readDocumentLimits(env), realtimeLimits: readRealtimeLimits(env) };
 }

@@ -23,7 +23,8 @@ const invitationColumns = 'id, role, created_at AS "createdAt", expires_at AS "e
 declare module 'fastify' { interface FastifyRequest { sharingSession: VerifiedWorkspaceSession | null } }
 
 export async function registerSharingRoutes(app: FastifyInstance, pool: Pool, origin: string,
-  getSession: (request: FastifyRequest) => Promise<VerifiedWorkspaceSession | null>, limits: DocumentLimits = defaultDocumentLimits) {
+  getSession: (request: FastifyRequest) => Promise<VerifiedWorkspaceSession | null>, limits: DocumentLimits = defaultDocumentLimits,
+  membershipChanged: (id: string) => Promise<void> = async () => {}) {
   await app.register(async routes => {
     routes.decorateRequest('sharingSession', null);
     routes.addHook('onRequest', async (request, reply) => {
@@ -136,6 +137,7 @@ export async function registerSharingRoutes(app: FastifyInstance, pool: Pool, or
               : await client.query('DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 RETURNING user_id', [request.params.id, request.params.userId]);
             if (!result.rowCount) fail(404, 'Member not found.');
           });
+          await membershipChanged(request.params.id);
           return reply.code(204).send();
         },
       });
