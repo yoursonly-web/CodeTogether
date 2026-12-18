@@ -184,16 +184,17 @@ test('workspace sharing APIs enforce transactional invitation and membership bou
     assert.ok(!(await send('GET', '/api/collaborative-workspaces', undefined, 4)).body.includes(id));
     assert.equal((await send('DELETE', '/api/workspaces/' + foreign + '/invitations/' + randomUUID())).statusCode, 404);
   });
-  await t.test('conversion remains disabled and personal autosave remains available', async () => {
+  await t.test('conversion validates owner/version, preserves content and blocks later personal autosave', async () => {
     const created = await send('POST', '/api/workspaces', { name: 'Still personal', language: 'python', code: 'print(42)', stdin: 'input' });
     const personal = created.json().workspace;
     const path = '/api/workspaces/' + personal.id + '/collaboration';
     assert.equal((await send('POST', path, { version: 1 }, 1)).statusCode, 404);
     assert.equal((await send('POST', path, { version: 2 })).statusCode, 409);
-    const converted = await send('POST', path, { version: 1 }); assert.equal(converted.statusCode, 503, converted.body);
+    const converted = await send('POST', path, { version: 1 }); assert.equal(converted.statusCode, 200, converted.body);
+    assert.equal(converted.json().version, 2);
     const saved = (await pool.query('SELECT code, stdin, mode FROM workspaces WHERE id = $1', [personal.id])).rows[0];
-    assert.deepEqual(saved, { code: personal.code, stdin: personal.stdin, mode: 'personal' });
-    assert.equal((await send('PATCH', '/api/workspaces/' + personal.id, { version: 1, code: 'saved normally' })).statusCode, 200);
+    assert.deepEqual(saved, { code: personal.code, stdin: personal.stdin, mode: 'collaborative' });
+    assert.equal((await send('PATCH', '/api/workspaces/' + personal.id, { version: 1, code: 'saved normally' })).statusCode, 409);
   });
   await t.test('simultaneous joins by one user create one row and consume one use', async () => {
     const target = await shared(); const grant = await create({ maxUses: 2 }, target);

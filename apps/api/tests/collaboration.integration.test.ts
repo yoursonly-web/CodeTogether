@@ -43,7 +43,7 @@ test('migration 004 preserves a populated Phase 3 schema and validates checksum 
     const before = (await isolated.query(`INSERT INTO workspaces (owner_id, name, language, code, stdin, version)
       VALUES ($1, 'Existing workspace', 'python', 'print(42)', 'saved input', 7) RETURNING *`, [owner])).rows[0];
     await t.test('new migration preserves existing identities, fields, versions and timestamps', async () => {
-      assert.deepEqual(await runMigrations(isolated!), ['004_collaboration_foundation.sql', '005_membership_owner_cascade.sql']);
+      assert.deepEqual(await runMigrations(isolated!), ['004_collaboration_foundation.sql', '005_membership_owner_cascade.sql', '006_durable_document_writer.sql']);
       const after = (await isolated!.query('SELECT * FROM workspaces WHERE id = $1', [before.id])).rows[0];
       assert.deepEqual(after, { ...before, mode: 'personal', participant_connection_limit: 5, authorization_version: '1' });
       assert.equal((await isolated!.query('SELECT count(*)::int AS total FROM "user"')).rows[0].total, 1);
@@ -52,7 +52,7 @@ test('migration 004 preserves a populated Phase 3 schema and validates checksum 
     await t.test('runner replays without changes and every source checksum matches the ledger', async () => {
       assert.deepEqual(await runMigrations(isolated!), []);
       const rows = (await isolated!.query('SELECT name, checksum FROM schema_migrations ORDER BY name')).rows;
-      assert.equal(rows.length, 5);
+      assert.equal(rows.length, 6);
       for (const row of rows) {
         const source = (await readFile(new URL(row.name, migrations), 'utf8')).replace(/\r\n/g, '\n');
         assert.equal(row.checksum, createHash('sha256').update(source).digest('hex'));

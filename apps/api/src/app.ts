@@ -60,7 +60,7 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
   await registerSharingRoutes(app, pool, config.origin, async request => {
     const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
     return current ? { userId: current.user.id, sessionId: current.session.id } : null;
-  });
+  }, config.documentLimits);
 
   const authPaths = new Map([
     ['/sign-in/social', 'POST'], ['/link-social', 'POST'], ['/sign-out', 'POST'],

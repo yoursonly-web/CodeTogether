@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { validWorkspaceId } from '../workspaces.js';
+import { convertWorkspace } from './persistence.js';
+import { defaultDocumentLimits, type DocumentLimits } from './documents.js';
 import { createInvitationToken, hashInvitationToken, DEFAULT_INVITATION_TTL_SECONDS } from './invitation-tokens.js';
 import { withVerifiedWorkspaceSession, withWorkspacePermission, WorkspacePermissionError, type VerifiedWorkspaceSession, type WorkspacePermission } from './permissions.js';
 
@@ -21,7 +23,7 @@ const invitationColumns = 'id, role, created_at AS "createdAt", expires_at AS "e
 declare module 'fastify' { interface FastifyRequest { sharingSession: VerifiedWorkspaceSession | null } }
 
 export async function registerSharingRoutes(app: FastifyInstance, pool: Pool, origin: string,
-  getSession: (request: FastifyRequest) => Promise<VerifiedWorkspaceSession | null>) {
+  getSession: (request: FastifyRequest) => Promise<VerifiedWorkspaceSession | null>, limits: DocumentLimits = defaultDocumentLimits) {
   await app.register(async routes => {
     routes.decorateRequest('sharingSession', null);
     routes.addHook('onRequest', async (request, reply) => {
@@ -140,11 +142,7 @@ export async function registerSharingRoutes(app: FastifyInstance, pool: Pool, or
     }
     routes.post<{ Params: { id: string } }>('/api/workspaces/:id/collaboration', { bodyLimit: 4096 }, async request => {
       const version = integer(sharingFields(request.body, ['version']).version, 1, 2147483647);
-      return authorized(request, request.params.id, 'convertWorkspace', async client => {
-        const row = await client.query('SELECT version FROM workspaces WHERE id = $1', [request.params.id]);
-        if (row.rows[0].version !== version) fail(409, 'Workspace version conflict.');
-        fail(503, 'Durable document initialization is not available.');
-      });
+      return convertWorkspace(pool, request.sharingSession, request.params.id, version, limits);
     });
   });
 }
