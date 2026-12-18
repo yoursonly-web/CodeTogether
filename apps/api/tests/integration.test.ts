@@ -152,7 +152,7 @@ test('PostgreSQL-backed authentication and OAuth boundary checks', async t => {
     assert.deepEqual(await runMigrations(pool), []);
     const role = await pool.query('SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user');
     assert.deepEqual(role.rows[0], { rolsuper: false, rolcreatedb: false, rolcreaterole: false });
-    const indexes = await pool.query('SELECT indexname FROM pg_indexes WHERE indexname = $1', ['account_provider_identity_unique']);
+    const indexes = await pool.query('SELECT indexname FROM pg_indexes WHERE indexname = $1 AND schemaname = current_schema()', ['account_provider_identity_unique']);
     assert.equal(indexes.rows.length, 1);
     assert.equal(auth.options.account?.accountLinking?.disableImplicitLinking, true);
   });
