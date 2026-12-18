@@ -28,6 +28,8 @@ export class DocumentError extends Error {
 export interface DocumentSnapshot { state: Uint8Array; code: string; stdin: string }
 type Task = { kind: 'initialize'; code: string; stdin: string }
   | { kind: 'reconstruct'; state: Uint8Array } | { kind: 'update'; state: Uint8Array; update: Uint8Array };
+const workerFailures = { timeouts: 0, errors: 0, abnormalExits: 0 };
+export const getDocumentWorkerFailures = () => ({ ...workerFailures });
 // Worker URL injection is for internal lifecycle tests, never request input.
 export class DocumentValidator {
   private running = 0;
@@ -48,19 +50,20 @@ export class DocumentValidator {
         resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
       });
       worker.stdout?.resume(); worker.stderr?.resume(); // Never log document contents.
-      const timer = setTimeout(() => { reject(new DocumentError(422, 'VALIDATION_TIMEOUT')); }, limits.timeoutMs);
+      const timer = setTimeout(() => { workerFailures.timeouts++; reject(new DocumentError(422, 'VALIDATION_TIMEOUT')); }, limits.timeoutMs);
       worker.once('message', message => {
         if (message && (message.invalid === true || (message.state instanceof Uint8Array
           && message.state.length <= limits.maxSnapshotBytes && typeof message.code === 'string' && typeof message.stdin === 'string'))) result = message;
       });
       worker.once('messageerror', () => { clearTimeout(timer); reject(new DocumentError(422, 'VALIDATION_PROTOCOL')); });
       worker.once('error', (error: Error & { code?: string }) => {
+        workerFailures.errors++;
         clearTimeout(timer);
         reject(new DocumentError(422, error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'VALIDATION_MEMORY' : 'VALIDATION_FAILED'));
       });
       worker.once('exit', code => {
         clearTimeout(timer);
-        if (code !== 0 || !result) { reject(new DocumentError(422, 'VALIDATION_FAILED')); }
+        if (code !== 0 || !result) { workerFailures.abnormalExits++; reject(new DocumentError(422, 'VALIDATION_FAILED')); }
         else if ('invalid' in result) reject(new DocumentError(422, 'INVALID_DOCUMENT'));
         else resolve(result);
       });

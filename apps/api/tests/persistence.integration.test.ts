@@ -6,7 +6,7 @@ import type { Pool, PoolClient } from 'pg';
 import { createPool } from '../src/db/pool.js';
 import { runMigrations } from '../src/db/migrations.js';
 import { convertWorkspace, persistDocumentUpdate, readCollaborativeDocument } from '../src/collaboration/persistence.js';
-import { defaultDocumentLimits } from '../src/collaboration/documents.js';
+import { defaultDocumentLimits, DocumentValidator, reconstructDocument } from '../src/collaboration/documents.js';
 
 test('durable Yjs persistence and owner conversion', async t => {
   const database = process.env.TEST_DATABASE_URL;
@@ -109,6 +109,21 @@ test('durable Yjs persistence and owner conversion', async t => {
     for (const prefix of ['SELECT persist_workspace_document', 'COMMIT']) {
       const failing = faultPool(async sql => { if (sql.startsWith(prefix)) throw Error('injected database failure'); });
       await assert.rejects(persistDocumentUpdate(failing, sessions[0], row.id, epoch, update), /injected database failure/);
+      assert.deepEqual(await readCollaborativeDocument(pool, sessions[0], row.id), before);
+    }
+  });
+  await t.test('actual worker crashes, timeouts and OOM cannot acknowledge or change authoritative state', async () => {
+    const before = await readCollaborativeDocument(pool, sessions[0], row.id);
+    const update = await change('must not persist');
+    const validator = new DocumentValidator(new URL('./fixtures/validation-worker.mjs', import.meta.url));
+    for (const code of ['throw', 'hang', 'memory']) {
+      let acknowledged = false;
+      const limits = { ...defaultDocumentLimits, timeoutMs: code === 'hang' ? 100 : 5000 };
+      await assert.rejects(persistDocumentUpdate(pool, sessions[0], row.id, epoch, update, limits, {
+        reconstructDocument,
+        validateDocumentUpdate: () => validator.validate({ kind: 'initialize', code, stdin: '' }, limits),
+      }).then(result => { acknowledged = true; return result; }));
+      assert.equal(acknowledged, false); assert.equal(validator.activeWorkers, 0);
       assert.deepEqual(await readCollaborativeDocument(pool, sessions[0], row.id), before);
     }
   });
