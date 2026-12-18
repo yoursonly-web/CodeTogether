@@ -9,7 +9,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-migrations.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --import tsx --test tests/unit.test.ts tests/workspaces.unit.test.ts tests/collaboration.unit.test.ts",
-    "test:integration": "node --env-file-if-exists=../../.env --import tsx --test tests/integration.test.ts tests/workspaces.integration.test.ts tests/collaboration.integration.test.ts",
+    "test:integration": "node --env-file-if-exists=../../.env --import tsx --test tests/integration.test.ts tests/workspaces.integration.test.ts tests/collaboration.integration.test.ts tests/sharing.integration.test.ts",
     "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/db/migrate.ts",
     "db:generate": "node --env-file-if-exists=../../.env --import tsx src/db/generate.ts"
   },

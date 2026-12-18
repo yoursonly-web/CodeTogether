@@ -5,9 +5,10 @@ import type { Pool } from 'pg';
 import { createAuth, publicUser } from './auth.js';
 import type { Config } from './config.js';
 import { registerWorkspaceRoutes } from './workspaces.js';
+import { registerSharingRoutes } from './collaboration/routes.js';
 
 export function safeRequestLog(request: { method: string; url: string; id: string }) {
-  return { method: request.method, path: request.url.split('?')[0], requestId: request.id };
+  return { method: request.method, path: request.url.split('?')[0].replace(/[A-Za-z0-9_-]{43,}/g, '[redacted]'), requestId: request.id };
 }
 
 function authHeaders(request: FastifyRequest) {
@@ -25,7 +26,7 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
     logger: logging ? {
       level: 'info',
       serializers: { req: safeRequestLog, err: () => ({ type: 'RequestError', message: 'Request failed; details suppressed to protect credentials.', stack: '' }) },
-      redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'],
+      redact: ['path', 'req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'],
     } : false,
   });
   const auth = createAuth(config, pool);
@@ -54,6 +55,11 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
   await registerWorkspaceRoutes(app, pool, config.origin, async request => {
     const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
     return current?.user.id ?? null;
+  });
+
+  await registerSharingRoutes(app, pool, config.origin, async request => {
+    const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
+    return current ? { userId: current.user.id, sessionId: current.session.id } : null;
   });
 
   const authPaths = new Map([
