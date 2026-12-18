@@ -104,10 +104,13 @@ test('authenticated realtime transport and lifecycle', async t => {
     assert.equal(instance.realtime.connectionCount, 0);
   });
   await t.test('eight simultaneous upgrades reserve exactly five seats and release them on close', async context => {
-    const instance = await server(context);
+    // Keep pending seats alive while all eight authentication attempts settle.
+    const instance = await server(context, { helloTimeoutMs: defaultRealtimeLimits.helloTimeoutMs });
     const results = await Promise.allSettled(Array.from({ length: 8 }, () => instance.open()));
     const sockets = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
     assert.equal(sockets.length, 5); assert.equal(instance.realtime.connectionCount, 5);
+    assert.ok(sockets.every(socket => socket.readyState === WebSocket.OPEN));
+    for (const result of results) if (result.status === 'rejected') assert.match(String(result.reason), /409/);
     await Promise.all(sockets.map(async socket => { const done = closed(socket); socket.close(); await done; }));
     await delay(20); assert.equal(instance.realtime.connectionCount, 0); assert.equal(instance.realtime.roomCount, 0);
     await instance.ready(); assert.equal(instance.realtime.connectionCount, 1);
