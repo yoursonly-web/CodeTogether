@@ -2,7 +2,7 @@
 
 A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL backend and Google/GitHub sign-in.
 
-**Current status:** Phase 3 database-backed workspaces are implemented and acceptance-tested. The project owner confirmed all manual acceptance tests passed on 11 December 2026. Automated verification covers the workspace APIs, authentication boundaries, autosave, version conflicts and recovery. Shared editing and code execution are not implemented; Run is disabled and result examples are labelled previews.
+**Current status:** Phase 3 personal workspaces are implemented and acceptance-tested; the project owner confirmed their manual acceptance on 11 December 2026. The collaboration backend now supports memberships, invitations, durable Yjs documents and authenticated CRDT synchronization. Collaborative editor integration and sharing/presence UI are not connected yet. Code execution remains disabled and result examples are labelled previews.
 
 ## Current features
 
@@ -17,6 +17,8 @@ A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL
 - Server-side logout, protected profile access, origin checks, and request limits.
 - PostgreSQL migrations with transactions, checksums, and migration locking.
 - Personal account workspaces backed by PostgreSQL, with debounced autosaving, rename/delete, explicit guest-draft import, and version-conflict recovery.
+- Backend collaboration APIs with owner/editor/viewer permissions, hashed invitations, explicit version-checked conversion and PostgreSQL-backed Yjs persistence.
+- Authenticated WebSocket synchronization with isolated update validation, commit-before-acknowledgement delivery and server-restart recovery. The application-specific v2 protocol carries standard Yjs sync packets in bounded fragments; it requires a custom client provider. The original transport-only v1 protocol remains available.
 
 Language profiles currently support **editing only**. No compiler or interpreter runs submitted code.
 
@@ -222,7 +224,8 @@ scripts/         Local database helpers
 - Failed saves require explicit Retry save after connectivity returns; restarting PostgreSQL alone does not persist edits. Same-version recovery permits retry; changed versions require conflict recovery.
 - Account lists have no pagination and use sequential detail reads. There is no account storage quota or creation idempotency key; a timed-out creation can require a list refresh to avoid a duplicate copy.
 - Tab recovery is unencrypted browser storage and can be blocked or full. A cold page must verify the session before displaying recovered account work.
-- Shared rooms, live cursors, and collaborative editing are not connected.
+- Collaborative backend synchronization is implemented, but Monaco binding, sharing UI, live cursors and presence are not connected. The backend currently requires a single API process.
+- Updates with missing causal dependencies are rejected with a resynchronization request; clients must retain unacknowledged edits for retry/recovery. A synchronization event alone is not a durable save acknowledgement.
 - No submitted code is compiled or executed.
 - Desktop browsers are the intended coding environment; a responsive layout does not establish full mobile-editor support.
 - Local verification does not establish production deployment, complete accessibility coverage, or production-scale performance.

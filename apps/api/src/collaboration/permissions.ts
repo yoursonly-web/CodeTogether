@@ -54,6 +54,19 @@ export async function requireWorkspacePermission(db: Pool | PoolClient, id: stri
 
 export interface VerifiedWorkspaceSession { userId: string; sessionId: string }
 
+// Only for delivery of bytes whose writer already COMMITted. Keep revocation
+// and logout behind the same locks until bounded socket enqueueing completes.
+// Callers must enforce delivery deadlines and check expiry before each frame.
+export async function withCommittedWorkspaceRead<T>(pool: Pool, principal: VerifiedWorkspaceSession, id: string,
+  delivery: (access: WorkspaceAccess) => Promise<T>): Promise<T> {
+  return withVerifiedWorkspaceSession(pool, principal, async client => {
+    await client.query('SELECT id FROM workspaces WHERE id = $1 FOR UPDATE', [id]);
+    const access = await requireWorkspacePermission(client, id, principal.userId, 'read');
+    await client.query("SET LOCAL idle_in_transaction_session_timeout = '3000ms'");
+    return delivery(access);
+  });
+}
+
 // The principal must originate from Better Auth's verified getSession result.
 // Session -> workspace lock order coordinates logout and membership revocation.
 // The callback must use this client, perform bounded DB work only, and never

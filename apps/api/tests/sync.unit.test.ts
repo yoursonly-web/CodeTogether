@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
 import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { writeSyncStep1, readSyncMessage } from 'y-protocols/sync';
 import { defaultDocumentLimits, synchronizeDocument, initializeDocument } from '../src/collaboration/documents.js';
-import { parseSyncPacket, snapshotPacket, updatePacket, syncRequest, WorkspaceSyncQueue } from '../src/collaboration/sync-protocol.js';
+import { parseSyncPacket, snapshotPacket, updatePacket, syncRequest, WorkspaceSyncQueue, maxBufferedProposals, uploadTimeoutMs } from '../src/collaboration/sync-protocol.js';
+import { DocumentSynchronization, type DocumentPeer } from '../src/collaboration/synchronization.js';
 
 test('sync envelopes interoperate with stable y-protocols without applying client mutations', async () => {
   const initial = await initializeDocument('source', 'input');
@@ -39,6 +41,24 @@ test('workspace lanes serialize failures and successes without blocking other ro
   release(); await first; const results = await settled;
   assert.equal(results.filter(r => r.status === 'rejected').length, 1); assert.deepEqual(events, ['first', 'other', '0', '1', '2', '3']);
   await queue.drain(); assert.equal(queue.size, 0);
+});
+test('partial-upload memory is globally bounded and released on disconnect and timeout', async t => {
+  const peers: DocumentPeer[] = []; let closed = 0;
+  const service = new DocumentSynchronization({} as Pool, { peers: () => peers, send: () => {}, bytes: async () => {}, close: peer => { peer.removed = true; service.release(peer); closed++; }, maxChunk: 4096 });
+  const make = (): DocumentPeer => ({ id: randomUUID(), workspaceId: randomUUID(), principal: { userId: randomUUID(), sessionId: randomUUID(), expiresAt: Date.now() + 86400000 }, role: 'editor', ready: true, removed: false, protocol: 'codetogether-collab-v2' });
+  try {
+    let rejected = 0;
+    for (let i = 0; i < 20; i++) {
+      const peer = make(); peers.push(peer);
+      try { await service.begin(peer, { type: 'sync', requestId: randomUUID(), epoch: randomUUID(), bytes: 524304 }); }
+      catch { rejected++; }
+    }
+    assert.ok(rejected > 0); assert.ok(service.bufferedBytes <= maxBufferedProposals);
+    for (const peer of peers) service.release(peer); assert.equal(service.bufferedBytes, 0);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const peer = make(); await service.begin(peer, { type: 'sync', requestId: randomUUID(), epoch: randomUUID(), bytes: 20 });
+    t.mock.timers.tick(uploadTimeoutMs + 1); assert.equal(closed, 1); assert.equal(service.bufferedBytes, 0);
+  } finally { for (const peer of peers) service.release(peer); }
 });
 test('retired workspace lanes remain globally bounded until their in-flight work completes', async () => {
   const queue = new WorkspaceSyncQueue(1);

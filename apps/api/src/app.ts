@@ -41,7 +41,7 @@ export async function createApp(config: Config, pool: Pool, logging = true) {
   const realtime = await registerRealtime(app, pool, config.origin, async request => {
     const current = await auth.api.getSession({ headers: authHeaders(request), query: { disableCookieCache: true } });
     return current ? { userId: current.user.id, sessionId: current.session.id, expiresAt: new Date(current.session.expiresAt).getTime() } : null;
-  }, config.realtimeLimits);
+  }, config.realtimeLimits, config.documentLimits);
 
   app.get('/api/health', async () => ({ status: 'ok', service: 'codetogether-api' }));
   app.get('/api/ready', async (_request, reply) => {

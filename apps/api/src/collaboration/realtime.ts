@@ -5,6 +5,9 @@ import WebSocket from 'ws';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { withWorkspacePermission, WorkspacePermissionError, type VerifiedWorkspaceSession, type WorkspaceRole } from './permissions.js';
 import { validWorkspaceId } from '../workspaces.js';
+import { DocumentSynchronization, type DocumentPeer } from './synchronization.js';
+import { documentProtocol } from './sync-protocol.js';
+import { defaultDocumentLimits, type DocumentLimits } from './documents.js';
 
 export const realtimeProtocol = 'codetogether-collab-v1';
 export interface RealtimeLimits { heartbeatMs: number; heartbeatTimeoutMs: number; helloTimeoutMs: number; closeGraceMs: number; maxPayload: number; maxBufferedBytes: number; messagesPerSecond: number; maxConnections: number; maxRooms: number }
@@ -25,7 +28,7 @@ export function readRealtimeLimits(env: NodeJS.ProcessEnv): RealtimeLimits {
   return result;
 }
 interface Principal extends VerifiedWorkspaceSession { expiresAt: number }
-interface Entry {
+interface Entry extends DocumentPeer {
   id: string; workspaceId: string; principal: Principal; role: WorkspaceRole;
   socket?: WebSocket; ready: boolean; busy: boolean; removed: boolean;
   timer?: NodeJS.Timeout; expiryTimer?: NodeJS.Timeout; closingTimer?: NodeJS.Timeout;
@@ -39,13 +42,20 @@ export class RealtimeRegistry {
   private ticking = false;
   private timer: NodeJS.Timeout;
   private pendingAuth = 0;
-  constructor(private app: FastifyInstance, private pool: Pool, readonly limits = defaultRealtimeLimits) {
+  readonly documents: DocumentSynchronization;
+  constructor(private app: FastifyInstance, private pool: Pool, readonly limits = defaultRealtimeLimits, documentLimits = defaultDocumentLimits) {
+    this.documents = new DocumentSynchronization(pool, {
+      peers: id => [...(this.rooms.get(id) ?? [])],
+      send: (peer, data) => this.send(peer as Entry, data),
+      close: (peer, code, reason) => this.close(peer as Entry, code, reason),
+      bytes: (peer, data) => this.sendBytes(peer as Entry, data), maxChunk: limits.maxPayload, maxRooms: limits.maxRooms,
+    }, documentLimits);
     this.timer = setInterval(() => { void this.tick(); }, limits.heartbeatMs); this.timer.unref();
   }
   get connectionCount() { return [...this.rooms.values()].reduce((sum, room) => sum + room.size, 0); }
   get roomCount() { return this.rooms.size; }
   private entries() { return [...this.rooms.values()].flatMap(room => [...room]); }
-  async reserve(workspaceId: string, authenticate: () => Promise<Principal | null>): Promise<Entry> {
+  async reserve(workspaceId: string, authenticate: () => Promise<Principal | null>, protocol = realtimeProtocol): Promise<Entry> {
     if (this.closing || this.pendingAuth >= 32) unavailable(503);
     this.pendingAuth++;
     let entry: Entry | undefined;
@@ -62,7 +72,7 @@ export class RealtimeRegistry {
         if (this.closing || room.size >= row.participant_connection_limit) unavailable(409);
         if (this.connectionCount >= this.limits.maxConnections || (!room.size && this.rooms.size >= this.limits.maxRooms)) unavailable(503);
         if (this.entries().filter(item => item.principal.userId === principal.userId).length >= 20) unavailable(429);
-        entry = { id: randomUUID(), workspaceId, principal, role: access.role, ready: false, busy: false, removed: false,
+        entry = { id: randomUUID(), workspaceId, principal, role: access.role, protocol, ready: false, busy: false, removed: false,
           tokens: this.limits.messagesPerSecond, tokenTime: Date.now(), pingAt: 0 };
         room.add(entry); this.rooms.set(workspaceId, room);
         entry.timer = setTimeout(() => this.close(entry!, 4408, 'Handshake timeout'), this.limits.helloTimeoutMs); entry.timer.unref();
@@ -75,6 +85,7 @@ export class RealtimeRegistry {
   private release(entry: Entry) {
     if (!this.rooms.get(entry.workspaceId)?.has(entry)) return;
     entry.removed = true; clearTimeout(entry.timer); clearTimeout(entry.expiryTimer); clearTimeout(entry.closingTimer);
+    this.documents.release(entry);
     const room = this.rooms.get(entry.workspaceId); room?.delete(entry);
     if (!room?.size) this.rooms.delete(entry.workspaceId);
     this.app.log.info({ event: 'realtime_closed', connectionId: entry.id }, 'Realtime connection closed');
@@ -82,6 +93,7 @@ export class RealtimeRegistry {
   close(entry: Entry, code: number, reason: string) {
     if (entry.removed) return;
     entry.removed = true; clearTimeout(entry.timer); clearTimeout(entry.expiryTimer);
+    this.documents.release(entry);
     if (entry.socket && entry.socket.readyState !== WebSocket.CLOSED) {
       entry.socket.close(code, reason);
       entry.closingTimer = setTimeout(() => entry.socket?.terminate(), this.limits.closeGraceMs); entry.closingTimer.unref();
@@ -100,6 +112,18 @@ export class RealtimeRegistry {
     const encoded = JSON.stringify(data);
     if (socket.bufferedAmount + Buffer.byteLength(encoded) > this.limits.maxBufferedBytes) return this.close(entry, 4408, 'Slow consumer');
     socket.send(encoded, error => { if (error) this.close(entry, 1013, 'Transport failure'); });
+  }
+  private async sendBytes(entry: Entry, data: Uint8Array): Promise<void> {
+    const socket = entry.socket;
+    if (entry.removed || socket?.readyState !== WebSocket.OPEN) return;
+    if (socket.bufferedAmount + data.length > this.limits.maxBufferedBytes) { this.close(entry, 4408, 'Slow consumer'); return; }
+    await new Promise<void>((resolve, reject) => {
+      const closed = () => { cleanup(); reject(Error('Transport closed')); };
+      const timer = setTimeout(() => { this.close(entry, 4408, 'Document delivery timeout'); closed(); }, 2000); timer.unref();
+      const cleanup = () => { clearTimeout(timer); socket.off('close', closed); };
+      socket.once('close', closed);
+      socket.send(data, { binary: true }, error => { cleanup(); if (error) reject(Error('Transport unavailable')); else resolve(); });
+    });
   }
   private async check(entry: Entry): Promise<boolean> {
     if (entry.removed) return false;
@@ -133,10 +157,21 @@ export class RealtimeRegistry {
     socket.on('ping', () => { this.consume(entry); });
     socket.on('message', (data, binary) => {
       if (entry.removed || !this.consume(entry)) return;
-      if (binary) return this.close(entry, 1003, 'Binary messages disabled');
+      if (binary && entry.protocol !== documentProtocol) return this.close(entry, 1003, 'Binary messages disabled');
       if (entry.busy) return this.close(entry, 1008, 'Wait for response');
       entry.busy = true;
-      void this.message(entry, data.toString()).catch(() => this.close(entry, 1013, 'Service unavailable')).finally(() => { entry.busy = false; });
+      const operation = binary
+        ? (entry.ready ? this.documents.chunk(entry, data as Buffer) : Promise.resolve(this.close(entry, 1008, 'Handshake required')))
+        : this.message(entry, data.toString());
+      void operation.catch(error => {
+        if (entry.protocol === documentProtocol) this.documents.failure(entry, error);
+        else this.close(entry, 1013, 'Service unavailable');
+      }).finally(() => {
+        entry.busy = false;
+        // The flow-control barrier is after read-delivery locks have released.
+        // A v2 client waits for idle, not merely ack/document, before sending.
+        if (entry.protocol === documentProtocol && !entry.removed) this.send(entry, { type: 'idle' });
+      });
     });
     entry.expiryTimer = setTimeout(() => this.close(entry, 4401, 'Session expired'), Math.max(1, entry.principal.expiresAt - Date.now())); entry.expiryTimer.unref();
     this.app.log.info({ event: 'realtime_opened', connectionId: entry.id }, 'Realtime transport opened');
@@ -148,8 +183,13 @@ export class RealtimeRegistry {
     if (!entry.ready) {
       if (Object.keys(input).sort().join(',') !== 'accountId,type' || input.type !== 'hello' || input.accountId !== entry.principal.userId) return this.close(entry, 1008, 'Invalid account handshake');
       if (!await this.check(entry)) return;
+      if (entry.protocol === documentProtocol) { clearTimeout(entry.timer); await this.documents.hello(entry); return; }
       clearTimeout(entry.timer); entry.ready = true;
       this.send(entry, { type: 'welcome', connectionId: entry.id, workspaceId: entry.workspaceId, userId: entry.principal.userId, role: entry.role, mutations: false });
+      return;
+    }
+    if (entry.protocol === documentProtocol && input.type === 'sync') {
+      if (await this.check(entry)) await this.documents.begin(entry, input);
       return;
     }
     if (input.type !== 'ping' || Object.keys(input).some(key => key !== 'type' && key !== 'nonce')
@@ -177,13 +217,14 @@ export class RealtimeRegistry {
     for (const entry of this.entries()) this.close(entry, 1001, 'Server shutdown');
     await Promise.race([Promise.all(sockets.map(socket => socket.readyState === WebSocket.CLOSED ? Promise.resolve() : new Promise<void>(resolve => socket.once('close', () => resolve())))), new Promise(resolve => setTimeout(resolve, this.limits.closeGraceMs))]);
     for (const socket of sockets) if (socket.readyState !== WebSocket.CLOSED) socket.terminate();
+    await this.documents.drain();
   }
 }
 declare module 'fastify' { interface FastifyRequest { realtimeEntry: Entry | null } }
 
 export async function registerRealtime(app: FastifyInstance, pool: Pool, origin: string,
-  authenticate: (request: FastifyRequest) => Promise<Principal | null>, limits = defaultRealtimeLimits) {
-  const registry = new RealtimeRegistry(app, pool, limits);
+  authenticate: (request: FastifyRequest) => Promise<Principal | null>, limits = defaultRealtimeLimits, documentLimits: DocumentLimits = defaultDocumentLimits) {
+  const registry = new RealtimeRegistry(app, pool, limits, documentLimits);
   app.addHook('preClose', async () => { await registry.shutdown(); });
   await app.register(websocket, { options: { maxPayload: limits.maxPayload, perMessageDeflate: false },
     errorHandler: (error: Error & { code?: string }, socket) => {
@@ -197,8 +238,9 @@ export async function registerRealtime(app: FastifyInstance, pool: Pool, origin:
         if (!request.ws) unavailable(426);
         if (request.headers.origin !== origin) unavailable(403);
         if (!validWorkspaceId(request.params.id) || request.url.includes('?')) unavailable(400);
-        if (request.headers['sec-websocket-protocol'] !== realtimeProtocol) unavailable(400);
-        request.realtimeEntry = await registry.reserve(request.params.id, () => authenticate(request));
+        const protocol = request.headers['sec-websocket-protocol'];
+        if (protocol !== realtimeProtocol && protocol !== documentProtocol) unavailable(400);
+        request.realtimeEntry = await registry.reserve(request.params.id, () => authenticate(request), protocol);
         const entry = request.realtimeEntry;
         request.raw.socket?.once('close', () => registry.close(entry, 1001, 'Connection ended'));
       },
