@@ -25,9 +25,10 @@ export function readDocumentLimits(env: NodeJS.ProcessEnv): DocumentLimits {
 export class DocumentError extends Error {
   constructor(public readonly statusCode: number, public readonly code: string) { super(code); }
 }
-export interface DocumentSnapshot { state: Uint8Array; code: string; stdin: string }
+export interface DocumentSnapshot { state: Uint8Array; code: string; stdin: string; reply?: Uint8Array }
 type Task = { kind: 'initialize'; code: string; stdin: string }
-  | { kind: 'reconstruct'; state: Uint8Array } | { kind: 'update'; state: Uint8Array; update: Uint8Array };
+  | { kind: 'reconstruct'; state: Uint8Array } | { kind: 'update'; state: Uint8Array; update: Uint8Array }
+  | { kind: 'sync'; state: Uint8Array; vector: Uint8Array };
 const workerFailures = { timeouts: 0, errors: 0, abnormalExits: 0 };
 export const getDocumentWorkerFailures = () => ({ ...workerFailures });
 // Worker URL injection is for internal lifecycle tests, never request input.
@@ -38,13 +39,14 @@ export class DocumentValidator {
   async validate(task: Task, limits: DocumentLimits): Promise<DocumentSnapshot> {
     if (task.kind !== 'initialize' && (!(task.state instanceof Uint8Array) || !task.state.length || task.state.length > limits.maxSnapshotBytes)) throw new DocumentError(413, 'DOCUMENT_LIMIT');
     if (task.kind === 'update' && (!(task.update instanceof Uint8Array) || !task.update.length || task.update.length > limits.maxUpdateBytes)) throw new DocumentError(413, 'UPDATE_LIMIT');
+    if (task.kind === 'sync' && (!(task.vector instanceof Uint8Array) || task.vector.length > limits.maxClients * 16 + 16)) throw new DocumentError(413, 'VECTOR_LIMIT');
     if (task.kind === 'initialize' && (typeof task.code !== 'string' || typeof task.stdin !== 'string' || Buffer.byteLength(task.code) > 65536 || Buffer.byteLength(task.stdin) > 16384)) throw new DocumentError(413, 'DOCUMENT_LIMIT');
     if (this.running >= limits.maxConcurrent) throw new DocumentError(503, 'VALIDATION_BUSY');
     this.running++;
     let worker: Worker | undefined;
     try {
       return await new Promise<DocumentSnapshot>((resolve, reject) => {
-      let result: DocumentSnapshot | { invalid: true } | undefined;
+      let result: DocumentSnapshot | { invalid: true; resync?: boolean } | undefined;
       worker = new Worker(this.workerUrl, {
         workerData: { task, limits }, execArgv: [], stdout: true, stderr: true,
         resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
@@ -53,7 +55,8 @@ export class DocumentValidator {
       const timer = setTimeout(() => { workerFailures.timeouts++; reject(new DocumentError(422, 'VALIDATION_TIMEOUT')); }, limits.timeoutMs);
       worker.once('message', message => {
         if (message && (message.invalid === true || (message.state instanceof Uint8Array
-          && message.state.length <= limits.maxSnapshotBytes && typeof message.code === 'string' && typeof message.stdin === 'string'))) result = message;
+          && message.state.length <= limits.maxSnapshotBytes && typeof message.code === 'string' && typeof message.stdin === 'string'
+          && (task.kind !== 'sync' || (message.reply instanceof Uint8Array && message.reply.length <= limits.maxSnapshotBytes + 16))))) result = message;
       });
       worker.once('messageerror', () => { clearTimeout(timer); reject(new DocumentError(422, 'VALIDATION_PROTOCOL')); });
       worker.once('error', (error: Error & { code?: string }) => {
@@ -64,7 +67,7 @@ export class DocumentValidator {
       worker.once('exit', code => {
         clearTimeout(timer);
         if (code !== 0 || !result) { workerFailures.abnormalExits++; reject(new DocumentError(422, 'VALIDATION_FAILED')); }
-        else if ('invalid' in result) reject(new DocumentError(422, 'INVALID_DOCUMENT'));
+        else if ('invalid' in result) reject(result.resync ? new DocumentError(409, 'RESYNC_REQUIRED') : new DocumentError(422, 'INVALID_DOCUMENT'));
         else resolve(result);
       });
       });
@@ -78,3 +81,4 @@ const validator = new DocumentValidator();
 export const initializeDocument = (code: string, stdin: string, limits = defaultDocumentLimits) => validator.validate({ kind: 'initialize', code, stdin }, limits);
 export const reconstructDocument = (state: Uint8Array, limits = defaultDocumentLimits) => validator.validate({ kind: 'reconstruct', state }, limits);
 export const validateDocumentUpdate = (state: Uint8Array, update: Uint8Array, limits = defaultDocumentLimits) => validator.validate({ kind: 'update', state, update }, limits);
+export const synchronizeDocument = (state: Uint8Array, vector: Uint8Array, limits = defaultDocumentLimits) => validator.validate({ kind: 'sync', state, vector }, limits);

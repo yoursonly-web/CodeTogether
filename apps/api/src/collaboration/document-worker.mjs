@@ -1,5 +1,7 @@
 import * as Y from 'yjs';
 import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
+import { writeSyncStep2 } from 'y-protocols/sync';
 import { parentPort, workerData } from 'node:worker_threads';
 
 // Pinned Yjs 13 adapter: reject pending causal state and inspect even deleted
@@ -17,6 +19,7 @@ function apply(doc, bytes) {
   Y.readUpdate(decoder, doc, 'validation');
   if (decoding.hasContent(decoder)) throw Error();
 }
+let resync = false;
 try {
   const { task, limits } = workerData;
   const doc = new Y.Doc({ gc: false });
@@ -28,7 +31,8 @@ try {
     apply(doc, task.state);
     if (task.kind === 'update') apply(doc, task.update);
   }
-  if (doc.store.pendingStructs || doc.store.pendingDs || doc.subdocs.size || doc.share.size !== 2) throw Error();
+  if (doc.store.pendingStructs || doc.store.pendingDs) { resync = true; throw Error(); }
+  if (doc.subdocs.size || doc.share.size !== 2) throw Error();
   let structs = 0, units = 0;
   if (doc.store.clients.size > limits.maxClients) throw Error();
   for (const values of doc.store.clients.values()) for (const item of values) {
@@ -40,6 +44,10 @@ try {
   text(source, 65536); text(input, 16384);
   const state = Y.encodeStateAsUpdate(doc);
   if (state.byteLength > limits.maxSnapshotBytes) throw Error();
-  parentPort.postMessage({ state, code: source, stdin: input });
+  let reply;
+  if (task.kind === 'sync') {
+    const encoder = encoding.createEncoder(); writeSyncStep2(encoder, doc, task.vector); reply = encoding.toUint8Array(encoder);
+  }
+  parentPort.postMessage({ state, code: source, stdin: input, ...(reply ? { reply } : {}) });
   doc.destroy();
-} catch { parentPort.postMessage({ invalid: true }); }
+} catch { parentPort.postMessage({ invalid: true, resync }); }
