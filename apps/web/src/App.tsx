@@ -14,6 +14,8 @@ import { useWorkspaces } from './use-workspaces';
 import { workspaceFields } from './workspace-api';
 import { isGuestWorkspaceRoute, resolveWorkspaceRoute } from './workspace-route';
 import { WorkspaceEditor } from './components/WorkspaceEditor';
+import { CollaborativeWorkspaceEditor } from './components/CollaborativeWorkspaceEditor';
+import { useCollaborativeWorkspaces } from './collaboration/discovery';
 import {
   byteLength, formatUpdated, LANGUAGES, loadState, MAX_INPUT_BYTES, MAX_LOCAL_WORKSPACES,
   newWorkspace, STORAGE_KEY,
@@ -79,6 +81,10 @@ export function App() {
   const [localState, setLocalState] = useState<StoredState>(boot.state);
   const owner = account.status === 'authenticated' || account.status === 'unavailable' ? account.account?.user.id ?? null : null;
   const cloud = useWorkspaces(owner, account.refresh);
+  const collaborationAccount = account.status === 'authenticated' && account.pending !== 'sign-out' ? account.account?.user.id ?? null : null;
+  const shared = useCollaborativeWorkspaces(collaborationAccount);
+  const [sharedId, setSharedId] = useState<string | null>(location.hash.startsWith('#/collaborative/') ? location.hash.slice('#/collaborative/'.length) : null);
+  const sharedWorkspace = shared.items.find(item => item.id === sharedId);
   const [rename, setRename] = useState('');
   const [formBusy, setFormBusy] = useState(false);
   const cloudMode = Boolean(owner);
@@ -114,6 +120,7 @@ export function App() {
 
   const notify = useCallback((message: string, error = false) => setToast({ message, error }), []);
   const navigate = useCallback((next: View, id?: string) => {
+    setSharedId(null);
     if (id) { if (owner) cloud.store.select(id); else setLocalState(previous => ({ ...previous, activeId: id })); }
     setView(next);
     setCursor({ line: 1, column: 1 });
@@ -122,6 +129,8 @@ export function App() {
 
   useEffect(() => {
     const syncHash = () => {
+      if (location.hash.startsWith('#/collaborative/')) { setSharedId(location.hash.slice('#/collaborative/'.length)); setView('editor'); return; }
+      setSharedId(null);
       const available = account.status !== 'checking' && (account.status !== 'unavailable' || (!owner && isGuestWorkspaceRoute(location.hash, latestLocal.current.workspaces.map(workspace => workspace.id))));
       const route = resolveWorkspaceRoute(location.hash, latestState.current.workspaces.map(workspace => workspace.id), available && (!owner || cloud.ready));
       if (!route) return;
@@ -185,7 +194,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => { document.title = view === 'editor' ? `${active.name} — CodeTogether` : 'Your workspaces — CodeTogether'; }, [view, active.name]);
+  useEffect(() => { document.title = sharedId ? `${sharedWorkspace?.name ?? 'Collaborative workspace'} — CodeTogether` : view === 'editor' ? `${active.name} — CodeTogether` : 'Your workspaces — CodeTogether'; }, [view, active.name, sharedId, sharedWorkspace?.name]);
 
   const updateWorkspace = (patch: Partial<Pick<Workspace, 'code' | 'stdin'>>) => {
     if (cloudMode) return cloud.store.edit(active.id, patch);
@@ -244,13 +253,13 @@ export function App() {
 
     <div className="main-shell">
       <header className="topbar">
-        <div className="breadcrumbs"><span className="mobile-brand"><Code2 size={20} /></span><button onClick={() => navigate('workspaces')}>Workspace</button><ChevronRight size={13} /><span>{view === 'editor' ? active.name : 'All workspaces'}</span></div>
+        <div className="breadcrumbs"><span className="mobile-brand"><Code2 size={20} /></span><button onClick={() => navigate('workspaces')}>Workspace</button><ChevronRight size={13} /><span>{sharedId ? sharedWorkspace?.name ?? 'Collaborative workspace' : view === 'editor' ? active.name : 'All workspaces'}</span></div>
         <div className="topbar-actions"><button className="local-pill" onClick={() => setModal('about')}><span />{cloudMode ? "Account workspaces" : "Local preview"}<Info size={12} /></button><span className="header-separator" /><button className="account-header-button" onClick={() => setModal('profile')} aria-label={account.account ? "Open account" : "Sign in"}>{account.account ? <AccountAvatar user={account.account.user} /> : account.status === 'checking' ? 'Checking account…' : account.status === 'unavailable' ? 'Account unavailable' : 'Sign in'}</button></div>
       </header>
 
       <main id="main-content" tabIndex={-1} className={view === 'editor' ? 'workspace-main' : 'dashboard'}>
         {account.status === 'unavailable' && <div className="storage-banner" role="alert"><span>Account service temporarily unavailable. Previously opened edits stay in this tab. Saving is unconfirmed until a save succeeds.</span><button onClick={() => { void account.refresh(); }}>Retry account connection</button></div>}
-        {cloudMode && <div className="account-workspace-controls" aria-label="Account workspace controls">
+        {cloudMode && !sharedId && <div className="account-workspace-controls" aria-label="Account workspace controls">
           <span role="status">{cloud.store.loading ? 'Loading account workspaces…' : cloud.store.busy ? 'Working…' : activeEntry ? `Account workspace: ${activeEntry.status}` : 'No account workspace selected'}</span>
           <button className="button secondary" disabled={accountBusy} onClick={() => setModal('import')}>Import browser draft</button>
           <button className="button secondary" disabled={cloud.store.loading || cloud.store.busy || cloud.store.locked} onClick={() => { void cloud.store.load(); }}>Refresh list</button>
@@ -259,14 +268,14 @@ export function App() {
             <button className="button secondary" disabled={accountBusy || activeEntry.status !== 'saved'} onClick={() => { if (window.confirm(`Delete “${active.name}” from your account? This cannot be undone.`)) void cloud.store.remove(active.id); }}>Delete</button>
           </>}
         </div>}
-        {cloudMode && (cloud.store.error || cloud.store.recoveryError || activeEntry?.message) && <div className="storage-banner" role="alert">
+        {cloudMode && !sharedId && (cloud.store.error || cloud.store.recoveryError || activeEntry?.message) && <div className="storage-banner" role="alert">
           <span>{cloud.store.error || cloud.store.recoveryError || activeEntry?.message}</span>
           {active.id && <button onClick={() => {
             const url = URL.createObjectURL(new Blob([JSON.stringify(workspaceFields(active), null, 2)], { type: 'application/json' }));
             const link = document.createElement('a'); link.href = url; link.download = 'workspace-recovery.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
           }}>Download code and input</button>}
         </div>}
-        {cloudMode && activeEntry && activeEntry.status !== 'saved' && <div className="account-workspace-controls">
+        {cloudMode && !sharedId && activeEntry && activeEntry.status !== 'saved' && <div className="account-workspace-controls">
           <span>Unsaved edits stay separate from guest drafts. Conflict recovery never overwrites the server automatically.</span>
           {activeEntry.status !== 'conflict' && <button className="button secondary" disabled={accountBusy || activeEntry.status === 'saving'} onClick={() => { void cloud.store.save(active.id); }}>Retry save</button>}
           <button className="button secondary" disabled={accountBusy || activeEntry.status === 'saving'} onClick={async () => { if (await cloud.store.keepEditsAsCopy(active.id)) navigate('editor', cloud.store.activeId); }}>Keep edits as new copy</button>
@@ -274,7 +283,7 @@ export function App() {
         </div>}
         {!cloudMode && saveStatus === 'error' && <div className="storage-banner" role="alert"><CircleAlert size={15} /><span>{storageNotice && storagePaused ? storageNotice : 'Your changes could not be saved on this device. Download your code to keep a copy.'}</span><button onClick={downloadSource}>Download code</button><button onClick={() => setModal('storage')}>Storage options</button></div>}
 
-        {(!owner && (account.status === 'checking' || (account.status === 'unavailable' && !isGuestWorkspaceRoute(location.hash, localState.workspaces.map(workspace => workspace.id))))) || (cloudMode && !cloud.ready && !activeEntry) ? <p role="status">{account.status === 'checking' || cloud.store.loading ? 'Checking account workspace…' : 'Account workspace could not be loaded. Retry the connection; this does not mean the workspace was deleted.'}</p> : view === 'editor' && active.id ? <>
+        {sharedId ? collaborationAccount ? <CollaborativeWorkspaceEditor key={`${collaborationAccount}:${sharedId}`} accountId={collaborationAccount} workspaceId={sharedId} name={sharedWorkspace?.name} language={sharedWorkspace?.language} settings={state.settings} /> : <p role="status">Sign in and verify your account to open this collaborative workspace.</p> : (!owner && (account.status === 'checking' || (account.status === 'unavailable' && !isGuestWorkspaceRoute(location.hash, localState.workspaces.map(workspace => workspace.id))))) || (cloudMode && !cloud.ready && !activeEntry) ? <p role="status">{account.status === 'checking' || cloud.store.loading ? 'Checking account workspace…' : 'Account workspace could not be loaded. Retry the connection; this does not mean the workspace was deleted.'}</p> : view === 'editor' && active.id ? <>
           <section className="workspace-heading">
             <div><div className="eyebrow"><span />LET'S MAKE SOMETHING</div><h1>{active.name}</h1><p>One file. Plenty of possibilities.</p></div>
             <div className="collaboration-actions"><div className="participant-mini"><span className="avatar avatar-small" title="You — local editor">Y</span><span className="empty-seat" aria-label="Two future collaborator seats"><Users size={14} /></span></div><button className="button secondary invite-button" onClick={() => setModal('invite')}><UserPlus size={15} />Invite<span className="coming-dot" /></button></div>
@@ -304,15 +313,16 @@ export function App() {
             </aside>
           </div>
         </> : <section className="dashboard-content"><div className="dashboard-heading"><div><div className="eyebrow"><span />ROOM TO THINK</div><h1>Your workspaces<span className="brand-dot">.</span></h1><p>A new idea, a fresh file, a place to pick up where you left off.</p></div><button className="button primary" onClick={() => setModal('create')}><Plus size={16} />New workspace</button></div><div className="dashboard-toolbar"><h2>All workspaces <span>{state.workspaces.length}</span></h2><label className="search-field"><Search size={15} /><input aria-label="Search local workspaces" placeholder="Find a workspace…" value={query} onChange={event => setQuery(event.target.value)} /></label></div><div className="workspace-grid">{[...state.workspaces].sort((a, b) => b.updatedAt - a.updatedAt).filter(workspace => workspace.name.toLowerCase().includes(query.toLowerCase())).map(workspace => <button key={workspace.id} className="workspace-card" onClick={() => navigate('editor', workspace.id)}><div className="workspace-card-top"><LanguageBadge language={workspace.language} /><span className="local-card-label"><HardDrive size={11} />{cloudMode ? "Account workspace" : "Local draft"}</span></div><h3>{workspace.name}</h3><p>{LANGUAGES[workspace.language].file}<span>·</span>{LANGUAGES[workspace.language].name}</p><div className="workspace-card-footer"><span>{formatUpdated(workspace.updatedAt)}</span><span className="card-open">Open<ArrowUpRight size={15} /></span></div></button>)}</div>{state.workspaces.filter(workspace => workspace.name.toLowerCase().includes(query.toLowerCase())).length === 0 && <div className="dashboard-empty"><FolderOpen size={33} /><h3>No matching workspaces</h3><p>Try another name or make space for a new idea.</p><button className="button secondary" onClick={() => setQuery('')}>Clear search</button></div>}<div className="dashboard-local-note"><HardDrive size={15} /><p>{cloudMode ? "These workspaces are saved to your account. Guest drafts remain separate." : "These drafts are shared within this browser profile and are not attached to an account."} <button onClick={() => setModal('about')}>About this preview <ArrowUpRight size={12} /></button></p></div></section>}
+        {view === 'workspaces' && collaborationAccount && <section className="dashboard-content" aria-label="Collaborative workspaces"><div className="dashboard-toolbar"><h2>Collaborative workspaces</h2><button className="button secondary" onClick={shared.refresh}>Refresh shared list</button></div>{shared.error && <p role="alert">{shared.error}</p>}<div className="workspace-grid">{shared.items.map(item => <button className="workspace-card" key={item.id} onClick={() => { location.hash = `/collaborative/${item.id}`; }}><h3>{item.name}</h3><p>{LANGUAGES[item.language].name} · {item.role}</p><span>Open shared editor</span></button>)}</div>{!shared.items.length && !shared.error && <p>No collaborative workspaces found. Conversion and invitation management are currently API-only.</p>}</section>}
       </main>
 
-      <footer className="statusbar"><div><span className="statusbar-local"><span />{cloudMode ? "Personal account" : "Local only"}</span><span className="statusbar-divider" /><HardDrive size={12} /><span>{cloudMode ? "PostgreSQL workspace storage" : "Browser storage"}</span></div><div>{view === 'editor' && active.id && <><span>Ln {cursor.line}, Col {cursor.column}</span><span className="statusbar-divider" /><span>UTF-8</span><span className="statusbar-divider" /><span>{language.name}</span><span className="statusbar-divider" /><span className="find-hint">Ctrl / ⌘ F to find</span></>}<span className="version-label">v0.1</span></div></footer>
+      <footer className="statusbar"><div><span className="statusbar-local"><span />{sharedId ? "Collaborative workspace" : cloudMode ? "Personal account" : "Local only"}</span><span className="statusbar-divider" /><HardDrive size={12} /><span>{cloudMode ? "PostgreSQL workspace storage" : "Browser storage"}</span></div><div>{view === 'editor' && !sharedId && active.id && <><span>Ln {cursor.line}, Col {cursor.column}</span><span className="statusbar-divider" /><span>UTF-8</span><span className="statusbar-divider" /><span>{language.name}</span><span className="statusbar-divider" /><span className="find-hint">Ctrl / ⌘ F to find</span></>}<span className="version-label">v0.1</span></div></footer>
     </div>
 
     {modal === 'create' && <CreateWorkspace onCreate={(name, language) => { if (!formBusy) { setFormBusy(true); void create(name, language).finally(() => setFormBusy(false)); } }} onClose={() => setModal(null)} count={state.workspaces.length} cloud={cloudMode} />}
     {modal === 'invite' && <Dialog title="Good ideas are better together." eyebrow="COLLABORATION" onClose={() => setModal(null)}><p className="dialog-description">Rooms will bring up to three people into the same file. For now, this is your own local workspace.</p><div className="seat-list"><div><span className="avatar">Y</span><span><strong>You</strong><small>Local editor</small></span><span className="seat-role">This device</span></div>{[2, 3].map(seat => <div className="empty-seat-row" key={seat}><span className="seat-placeholder"><UserPlus size={16} /></span><span><strong>Collaborator {seat}</strong><small>Available when online rooms are connected</small></span></div>)}</div><div className="dialog-note"><Info size={15} /><span>There is no live room or invitation link yet. Example seats do not represent connected users.</span></div><div className="dialog-actions"><button className="button primary" onClick={() => setModal(null)}>Got it<Check size={15} /></button></div></Dialog>}
     {modal === 'settings' && <Dialog title="Make yourself comfortable." eyebrow="EDITOR PREFERENCES" onClose={() => setModal(null)}><p className="dialog-description">A few small adjustments for the way you like to work. Preferences are saved on this device.</p><div className="setting-row"><div><strong>Font size</strong><p>Find your comfortable reading size.</p></div><div className="stepper"><button aria-label="Decrease font size" disabled={state.settings.fontSize <= 12} onClick={() => setState(previous => ({ ...previous, settings: { ...previous.settings, fontSize: previous.settings.fontSize - 1 } }))}>−</button><span>{state.settings.fontSize}px</span><button aria-label="Increase font size" disabled={state.settings.fontSize >= 20} onClick={() => setState(previous => ({ ...previous, settings: { ...previous.settings, fontSize: previous.settings.fontSize + 1 } }))}>+</button></div></div><div className="setting-row"><div><strong>Word wrap</strong><p>Keep long lines inside the editor.</p></div><button className={`switch ${state.settings.wordWrap ? 'on' : ''}`} role="switch" aria-label="Word wrap" aria-checked={state.settings.wordWrap} onClick={() => setState(previous => ({ ...previous, settings: { ...previous.settings, wordWrap: !previous.settings.wordWrap } }))}><span /></button></div><div className="settings-shortcut"><Search size={15} /><span>Find in your file</span><kbd>Ctrl / ⌘ F</kbd></div><div className="dialog-actions"><button className="button primary" onClick={() => setModal(null)}>Done<Check size={15} /></button></div></Dialog>}
-    {modal === 'about' && <Dialog title="Small beginnings. Real possibilities." eyebrow="FRONTEND MILESTONE 01" onClose={() => setModal(null)}><p className="dialog-description">CodeTogether supports browser drafts and personal account workspaces. Shared editing and execution are not connected.</p><div className="feature-list"><h3>Working right now</h3>{['Edit Python, C++, and Java locally', 'Recover browser-saved code and input', 'Create and switch between local workspaces', 'Copy, download, and inspect source snapshots'].map(item => <p key={item}><Check size={15} />{item}</p>)}</div><div className="feature-list upcoming"><h3>Next in the project</h3><p><Users size={15} />Authenticated rooms, shared editing, and cursors</p><p><Terminal size={15} />Isolated server execution and real results</p></div><div className="dialog-note"><FlaskConical size={15} /><span>“Preview states” uses labelled fixtures. It does not compile or execute your code.</span></div></Dialog>}
+    {modal === 'about' && <Dialog title="Small beginnings. Real possibilities." eyebrow="FRONTEND MILESTONE 01" onClose={() => setModal(null)}><p className="dialog-description">CodeTogether supports browser drafts and personal account workspaces. Collaborative source and input editing are available for existing shared workspaces. Execution remains disabled.</p><div className="feature-list"><h3>Working right now</h3>{['Edit Python, C++, and Java locally', 'Recover browser-saved code and input', 'Create and switch between local workspaces', 'Copy, download, and inspect source snapshots'].map(item => <p key={item}><Check size={15} />{item}</p>)}</div><div className="feature-list upcoming"><h3>Next in the project</h3><p><Users size={15} />Sharing controls, live cursors and presence</p><p><Terminal size={15} />Isolated server execution and real results</p></div><div className="dialog-note"><FlaskConical size={15} /><span>“Preview states” uses labelled fixtures. It does not compile or execute your code.</span></div></Dialog>}
     {modal === 'rename' && cloudMode && cloud.ready && <Dialog title="Rename workspace" eyebrow="ACCOUNT WORKSPACE" onClose={() => setModal(null)}><form onSubmit={event => { event.preventDefault(); if (rename.trim()) { cloud.store.edit(active.id, { name: rename.trim() }); setModal(null); } }}><label className="field-label" htmlFor="rename-workspace">Workspace name</label><input id="rename-workspace" maxLength={48} required value={rename} onChange={event => setRename(event.target.value)} /><div className="dialog-actions"><button className="button primary" type="submit" disabled={accountBusy || !rename.trim()}>Rename</button></div></form></Dialog>}
     {modal === 'import' && cloudMode && <Dialog title="Import a browser draft" eyebrow="COPY TO YOUR ACCOUNT" onClose={() => setModal(null)}><p className="dialog-description">Choose one draft to copy into your signed-in account. The browser original will remain untouched.</p><div className="feature-list">{localState.workspaces.map(workspace => <button className="button secondary" disabled={accountBusy || formBusy} key={workspace.id} onClick={() => { setFormBusy(true); void createAccountCopy(workspace).finally(() => setFormBusy(false)); }}>{workspace.name} · {LANGUAGES[workspace.language].name}</button>)}</div></Dialog>}
     {modal === 'profile' && <AccountDialog auth={account} onClose={() => setModal(null)} />}

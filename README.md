@@ -2,7 +2,7 @@
 
 A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL backend and Google/GitHub sign-in.
 
-**Current status:** Phase 3 personal workspaces are implemented and acceptance-tested; the project owner confirmed their manual acceptance on 11 December 2026. The collaboration backend now supports memberships, invitations, durable Yjs documents and authenticated CRDT synchronization. Collaborative editor integration and sharing/presence UI are not connected yet. Code execution remains disabled and result examples are labelled previews.
+**Current status:** Phase 3 personal workspaces are implemented and acceptance-tested; the project owner confirmed their manual acceptance on 11 December 2026. Collaborative workspaces now support authenticated Monaco source and standard-input editing with durable Yjs synchronization. Invitation/member-management UI, live cursors and presence remain planned. Code execution remains disabled and result examples are labelled previews.
 
 ## Current features
 
@@ -19,6 +19,8 @@ A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL
 - Personal account workspaces backed by PostgreSQL, with debounced autosaving, rename/delete, explicit guest-draft import, and version-conflict recovery.
 - Backend collaboration APIs with owner/editor/viewer permissions, hashed invitations, explicit version-checked conversion and PostgreSQL-backed Yjs persistence.
 - Authenticated WebSocket synchronization with isolated update validation, commit-before-acknowledgement delivery and server-restart recovery. The application-specific v2 protocol carries standard Yjs sync packets in bounded fragments; it requires a custom client provider. The original transport-only v1 protocol remains available.
+- A custom browser provider and pinned Yjs/y-monaco bindings support simultaneous source/stdin edits, viewer read-only access, local-origin undo/redo, reconnect replay and per-update durable-save tracking. Collaborative editing uses its own controller and never personal HTTP autosave.
+- Open existing shared workspaces from the collaborative section of Workspaces, or use `#/collaborative/<workspace-id>`. Conversion, invitations and membership management currently require the existing authenticated APIs.
 
 Language profiles currently support **editing only**. No compiler or interpreter runs submitted code.
 
@@ -27,7 +29,7 @@ Language profiles currently support **editing only**. No compiler or interpreter
 | Layer | Technology |
 | --- | --- |
 | Frontend | React 19, TypeScript, Vite 7 |
-| Editor | Monaco Editor and @monaco-editor/react |
+| Editor | Monaco Editor, @monaco-editor/react, Yjs 13.6.29 and y-monaco 0.1.6 |
 | Interface | CSS and Lucide React |
 | Backend | Node.js, TypeScript, Fastify |
 | Authentication | Better Auth with Google/GitHub OAuth |
@@ -221,10 +223,13 @@ scripts/         Local database helpers
 - Up to 12 browser-local workspaces are supported.
 - Browser drafts do not synchronize between accounts, devices, or tabs.
 - Unsaved account recovery is scoped to the browser tab and account; download recovery copies before closing a tab. Saved account workspaces persist in PostgreSQL.
-- Failed saves require explicit Retry save after connectivity returns; restarting PostgreSQL alone does not persist edits. Same-version recovery permits retry; changed versions require conflict recovery.
+- Personal workspace failed saves require explicit Retry save after connectivity returns; restarting PostgreSQL alone does not persist edits. Same-version personal recovery permits retry; changed versions require conflict recovery.
 - Account lists have no pagination and use sequential detail reads. There is no account storage quota or creation idempotency key; a timed-out creation can require a list refresh to avoid a duplicate copy.
 - Tab recovery is unencrypted browser storage and can be blocked or full. A cold page must verify the session before displaying recovered account work.
-- Collaborative backend synchronization is implemented, but Monaco binding, sharing UI, live cursors and presence are not connected. The backend currently requires a single API process.
+- Collaborative source/stdin editing is connected. Invitation/member-management UI, live cursors and presence remain absent. The backend requires a single API process.
+- Collaborative editing is disabled until authorization and initial synchronization succeed, and while disconnected. Unconfirmed updates replay after a same-account, same-epoch reconnect; only matching request/epoch/payload-hash acknowledgements mark them saved. Acknowledging an older batch leaves newer edits pending.
+- Rejected updates and different-epoch copies are retained for download rather than automatically uploaded. Use Download recovery before reopening a rejected document. Recovery is account/workspace-scoped tab storage; a storage failure retains an in-memory copy and disables further editing, but cannot survive closing the page. Download before leaving. Recovery is not encrypted.
+- Pending batches are bounded to 256 updates / 1 MiB locally, and must fit the server's CRDT update and upload-time limits. History growth, lower configured limits or prolonged unacknowledged editing can require recovery instead of an automatic merge.
 - Updates with missing causal dependencies are rejected with a resynchronization request; clients must retain unacknowledged edits for retry/recovery. A synchronization event alone is not a durable save acknowledgement.
 - No submitted code is compiled or executed.
 - Desktop browsers are the intended coding environment; a responsive layout does not establish full mobile-editor support.

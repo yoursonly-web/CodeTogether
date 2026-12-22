@@ -442,3 +442,5 @@ kbd { font: 9px/18px var(--mono); color: #a4b4c3; padding: 0 5px; border: 1px so
 
 .account-workspace-controls { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 10px; padding: 12px 0; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
 .account-workspace-controls > span { flex: 1; min-width: 180px; font-size: 12px; }
+.collaborative-input { height: 220px; min-width: 0; overflow: hidden; }
+.collaborative-workbench .stdin-section { padding: 0 10px; }
