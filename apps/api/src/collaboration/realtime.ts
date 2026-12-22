@@ -48,7 +48,7 @@ export class RealtimeRegistry {
       peers: id => [...(this.rooms.get(id) ?? [])],
       send: (peer, data) => this.send(peer as Entry, data),
       close: (peer, code, reason) => this.close(peer as Entry, code, reason),
-      bytes: (peer, data) => this.sendBytes(peer as Entry, data), maxChunk: limits.maxPayload, maxRooms: limits.maxRooms,
+      bytes: (peer, data) => this.sendBytes(peer as Entry, data), maxChunk: limits.maxPayload, maxRooms: limits.maxRooms, messagesPerSecond: limits.messagesPerSecond,
     }, documentLimits);
     this.timer = setInterval(() => { void this.tick(); }, limits.heartbeatMs); this.timer.unref();
   }

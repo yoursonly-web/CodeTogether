@@ -16,6 +16,7 @@ interface Transport {
   close(peer: DocumentPeer, code: number, reason: string): void;
   maxChunk: number;
   maxRooms?: number;
+  messagesPerSecond?: number;
 }
 interface Upload extends SyncRequest { state: Buffer; offset: number; timer: NodeJS.Timeout }
 
@@ -69,7 +70,9 @@ export class DocumentSynchronization {
         const snapshot = await readCollaborativeDocument(this.pool, peer.principal, peer.workspaceId, this.limits);
         await this.deliver(peer, async () => {
           this.transport.send(peer, { type: 'welcome', connectionId: peer.id, workspaceId: peer.workspaceId, userId: peer.principal.userId,
-            role: peer.role, mutations: peer.role !== 'viewer', epoch: snapshot.epoch, sequence: snapshot.sequence, protocol: documentProtocol });
+            role: peer.role, mutations: peer.role !== 'viewer', epoch: snapshot.epoch, sequence: snapshot.sequence, protocol: documentProtocol,
+            limits: { maxChunkBytes: this.transport.maxChunk, maxUpdateBytes: this.limits.maxUpdateBytes,
+              maxSnapshotBytes: this.limits.maxSnapshotBytes, messagesPerSecond: this.transport.messagesPerSecond ?? 20 } });
           await this.packet(peer, 'snapshot', snapshot.epoch, snapshot.sequence, snapshotPacket(snapshot.state), randomUUID());
         });
         if (!peer.removed) { peer.ready = true; peer.documentReady = true; }
