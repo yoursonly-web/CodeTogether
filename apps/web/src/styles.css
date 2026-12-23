@@ -444,3 +444,16 @@ kbd { font: 9px/18px var(--mono); color: #a4b4c3; padding: 0 5px; border: 1px so
 .account-workspace-controls > span { flex: 1; min-width: 180px; font-size: 12px; }
 .collaborative-input { height: 220px; min-width: 0; overflow: hidden; }
 .collaborative-workbench .stdin-section { padding: 0 10px; }
+.presence-participants { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; font-size: 11px; }
+.presence-participants > span:first-child { color: var(--muted); margin-right: 4px; }
+.presence-participant { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #343e4c; border-radius: 16px; max-width: 250px; }
+.presence-participant > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.presence-participant i { width: 7px; height: 7px; background: var(--presence-color); border-radius: 50%; flex-shrink: 0; }
+.presence-participant small { color: #a4b4c3; white-space: nowrap; }
+.ct-caret { display: inline-block; width: 2px !important; margin-left: -1px; height: 25px; background: var(--presence-color); vertical-align: top; }
+.ct-selection { background: color-mix(in srgb, var(--presence-color) 24%, transparent); }
+.ct-remote-label { background: var(--presence-color); color: #10151a; font: 10px/17px system-ui, sans-serif; padding: 0 4px; border-radius: 3px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.ct-color-0 { --presence-color: #a3e4cd; } .ct-color-1 { --presence-color: #91b9f0; }
+.ct-color-2 { --presence-color: #e1bf77; } .ct-color-3 { --presence-color: #c5a2f5; }
+.ct-color-4 { --presence-color: #f29bb2; } .ct-color-5 { --presence-color: #80d7e8; }
+.ct-color-6 { --presence-color: #e9a773; } .ct-color-7 { --presence-color: #b6d785; }

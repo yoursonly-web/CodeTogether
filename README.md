@@ -2,7 +2,7 @@
 
 A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL backend and Google/GitHub sign-in.
 
-**Current status:** Phase 3 personal workspaces are implemented and acceptance-tested; the project owner confirmed their manual acceptance on 11 December 2026. Collaborative workspaces now support authenticated Monaco source and standard-input editing with durable Yjs synchronization. Invitation/member-management UI, live cursors and presence remain planned. Code execution remains disabled and result examples are labelled previews.
+**Current status:** Phase 3 personal workspaces are implemented and acceptance-tested; the project owner confirmed their manual acceptance on 11 December 2026. Collaborative workspaces support authenticated Monaco source/stdin editing, durable Yjs synchronization, live participants, cursors and selections. Invitation/member-management UI remains planned. Code execution remains disabled and result examples are labelled previews.
 
 ## Current features
 
@@ -21,6 +21,7 @@ A web-based code editor for **Python, C++, and Java**, with a Fastify/PostgreSQL
 - Authenticated WebSocket synchronization with isolated update validation, commit-before-acknowledgement delivery and server-restart recovery. The application-specific v2 protocol carries standard Yjs sync packets in bounded fragments; it requires a custom client provider. The original transport-only v1 protocol remains available.
 - A custom browser provider and pinned Yjs/y-monaco bindings support simultaneous source/stdin edits, viewer read-only access, local-origin undo/redo, reconnect replay and per-update durable-save tracking. Collaborative editing uses its own controller and never personal HTTP autosave.
 - Open existing shared workspaces from the collaborative section of Workspaces, or use `#/collaborative/<workspace-id>`. Conversion, invitations and membership management currently require the existing authenticated APIs.
+- Ephemeral Awareness presence shows server-derived display names, roles and consistent account colors. Multiple tabs group under one account while retaining separate cursors; relative-position selections follow concurrent source/stdin edits. Viewers can share selections while remaining unable to upload document changes.
 
 Language profiles currently support **editing only**. No compiler or interpreter runs submitted code.
 
@@ -226,7 +227,10 @@ scripts/         Local database helpers
 - Personal workspace failed saves require explicit Retry save after connectivity returns; restarting PostgreSQL alone does not persist edits. Same-version personal recovery permits retry; changed versions require conflict recovery.
 - Account lists have no pagination and use sequential detail reads. There is no account storage quota or creation idempotency key; a timed-out creation can require a list refresh to avoid a duplicate copy.
 - Tab recovery is unencrypted browser storage and can be blocked or full. A cold page must verify the session before displaying recovered account work.
-- Collaborative source/stdin editing is connected. Invitation/member-management UI, live cursors and presence remain absent. The backend requires a single API process.
+- Collaborative editing, participant indicators and remote source/stdin cursors are connected. Invitation/member-management UI remains absent. The backend requires a single API process.
+- Presence is an opt-in v2 extension; legacy clients keep document synchronization without presence. Cursor positions and online state are never stored in PostgreSQL, document snapshots or recovery. A connection starts with fresh presence on reconnect; cursor labels show the last selection until it changes or the connection leaves.
+- Presence uses bounded per-connection state, a five-update/second server awareness limit, latest-selection coalescing at up to four updates/second in the browser, and bounded authorized broadcasts. Presence can lag while a durable document batch is uploading. The existing five-connection workspace default is unchanged and counts viewers and additional tabs.
+- Nearby cursor labels can overlap, and the eight-color palette can repeat between accounts. The participant list retains each account's display name and role.
 - Collaborative editing is disabled until authorization and initial synchronization succeed, and while disconnected. Unconfirmed updates replay after a same-account, same-epoch reconnect; only matching request/epoch/payload-hash acknowledgements mark them saved. Acknowledging an older batch leaves newer edits pending.
 - Rejected updates and different-epoch copies are retained for download rather than automatically uploaded. Use Download recovery before reopening a rejected document. Recovery is account/workspace-scoped tab storage; a storage failure retains an in-memory copy and disables further editing, but cannot survive closing the page. Download before leaving. Recovery is not encrypted.
 - Pending batches are bounded to 256 updates / 1 MiB locally, and must fit the server's CRDT update and upload-time limits. History growth, lower configured limits or prolonged unacknowledged editing can require recovery instead of an automatic merge.
