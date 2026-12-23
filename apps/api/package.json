@@ -16,7 +16,7 @@
   "dependencies": {
     "@fastify/rate-limit": "11.2.1",
     "@fastify/websocket": "11.3.8",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.16",
     "fastify": "5.12.7",
     "lib0": "0.2.121",
     "pg": "8.23.1",
