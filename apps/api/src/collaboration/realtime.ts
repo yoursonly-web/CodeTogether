@@ -8,6 +8,7 @@ import { validWorkspaceId } from '../workspaces.js';
 import { DocumentSynchronization, type DocumentPeer } from './synchronization.js';
 import { documentProtocol } from './sync-protocol.js';
 import { defaultDocumentLimits, type DocumentLimits } from './documents.js';
+import { WorkspacePresence } from './presence.js';
 
 export const realtimeProtocol = 'codetogether-collab-v1';
 export interface RealtimeLimits { heartbeatMs: number; heartbeatTimeoutMs: number; helloTimeoutMs: number; closeGraceMs: number; maxPayload: number; maxBufferedBytes: number; messagesPerSecond: number; maxConnections: number; maxRooms: number }
@@ -43,7 +44,13 @@ export class RealtimeRegistry {
   private timer: NodeJS.Timeout;
   private pendingAuth = 0;
   readonly documents: DocumentSynchronization;
+  readonly presence: WorkspacePresence;
   constructor(private app: FastifyInstance, private pool: Pool, readonly limits = defaultRealtimeLimits, documentLimits = defaultDocumentLimits) {
+    this.presence = new WorkspacePresence(pool, {
+      send: (peer, data) => this.sendPresence(peer as Entry, data),
+      control: (peer, data) => this.send(peer as Entry, data),
+      close: (peer, code, reason) => this.close(peer as Entry, code, reason),
+    });
     this.documents = new DocumentSynchronization(pool, {
       peers: id => [...(this.rooms.get(id) ?? [])],
       send: (peer, data) => this.send(peer as Entry, data),
@@ -86,6 +93,7 @@ export class RealtimeRegistry {
     if (!this.rooms.get(entry.workspaceId)?.has(entry)) return;
     entry.removed = true; clearTimeout(entry.timer); clearTimeout(entry.expiryTimer); clearTimeout(entry.closingTimer);
     this.documents.release(entry);
+    this.presence.leave(entry);
     const room = this.rooms.get(entry.workspaceId); room?.delete(entry);
     if (!room?.size) this.rooms.delete(entry.workspaceId);
     this.app.log.info({ event: 'realtime_closed', connectionId: entry.id }, 'Realtime connection closed');
@@ -94,6 +102,7 @@ export class RealtimeRegistry {
     if (entry.removed) return;
     entry.removed = true; clearTimeout(entry.timer); clearTimeout(entry.expiryTimer);
     this.documents.release(entry);
+    this.presence.leave(entry);
     if (entry.socket && entry.socket.readyState !== WebSocket.CLOSED) {
       entry.socket.close(code, reason);
       entry.closingTimer = setTimeout(() => entry.socket?.terminate(), this.limits.closeGraceMs); entry.closingTimer.unref();
@@ -125,6 +134,18 @@ export class RealtimeRegistry {
       socket.send(data, { binary: true }, error => { cleanup(); if (error) reject(Error('Transport unavailable')); else resolve(); });
     });
   }
+  private async sendPresence(entry: Entry, data: object): Promise<void> {
+    const socket = entry.socket, encoded = JSON.stringify(data);
+    if (entry.removed || socket?.readyState !== WebSocket.OPEN || Date.now() >= entry.principal.expiresAt) return;
+    if (socket.bufferedAmount + Buffer.byteLength(encoded) > this.limits.maxBufferedBytes) { this.close(entry, 4408, 'Slow consumer'); return; }
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => { clearTimeout(timer); socket.off('close', closed); };
+      const closed = () => { cleanup(); reject(Error('Presence transport closed')); };
+      const timer = setTimeout(() => { this.close(entry, 4408, 'Presence delivery timeout'); closed(); }, 2000); timer.unref();
+      socket.once('close', closed);
+      socket.send(encoded, { binary: false }, error => { cleanup(); if (error) reject(Error('Presence unavailable')); else resolve(); });
+    });
+  }
   private async check(entry: Entry): Promise<boolean> {
     if (entry.removed) return false;
     try {
@@ -138,6 +159,7 @@ export class RealtimeRegistry {
       if (entry.role !== current.role) {
         entry.role = current.role;
         if (entry.ready) this.send(entry, { type: 'role', role: current.role });
+        this.presence.changed(entry);
       }
       return true;
     } catch (error) {
@@ -181,13 +203,20 @@ export class RealtimeRegistry {
     try { input = JSON.parse(raw); } catch { return this.close(entry, 1008, 'Invalid message'); }
     if (!input || typeof input !== 'object' || Array.isArray(input)) return this.close(entry, 1008, 'Invalid message');
     if (!entry.ready) {
-      if (Object.keys(input).sort().join(',') !== 'accountId,type' || input.type !== 'hello' || input.accountId !== entry.principal.userId) return this.close(entry, 1008, 'Invalid account handshake');
+      const keys = Object.keys(input).sort().join(',');
+      if ((keys !== 'accountId,type' && !(entry.protocol === documentProtocol && keys === 'accountId,presence,type' && input.presence === 1))
+        || input.type !== 'hello' || input.accountId !== entry.principal.userId) return this.close(entry, 1008, 'Invalid account handshake');
       if (!await this.check(entry)) return;
-      if (entry.protocol === documentProtocol) { clearTimeout(entry.timer); await this.documents.hello(entry); return; }
+      if (entry.protocol === documentProtocol) {
+        clearTimeout(entry.timer); await this.documents.hello(entry);
+        if (input.presence === 1 && !entry.removed) this.presence.join(entry);
+        return;
+      }
       clearTimeout(entry.timer); entry.ready = true;
       this.send(entry, { type: 'welcome', connectionId: entry.id, workspaceId: entry.workspaceId, userId: entry.principal.userId, role: entry.role, mutations: false });
       return;
     }
+    if (entry.protocol === documentProtocol && input.type === 'awareness') { await this.presence.update(entry, input); return; }
     if (entry.protocol === documentProtocol && input.type === 'sync') {
       if (await this.check(entry)) await this.documents.begin(entry, input);
       return;
@@ -205,6 +234,7 @@ export class RealtimeRegistry {
       await Promise.all(this.entries().map(async entry => {
         if (entry.challenge && Date.now() - entry.pingAt >= this.limits.heartbeatTimeoutMs) return this.close(entry, 4408, 'Heartbeat timeout');
         if (!await this.check(entry) || !entry.ready) return;
+        this.presence.changed(entry);
         if (entry.socket!.bufferedAmount > this.limits.maxBufferedBytes) return this.close(entry, 4408, 'Slow consumer');
         if (!entry.challenge) { entry.challenge = randomBytes(8); entry.pingAt = Date.now(); entry.socket!.ping(entry.challenge, undefined, error => { if (error) this.close(entry, 1013, 'Transport failure'); }); }
       }));
@@ -218,6 +248,7 @@ export class RealtimeRegistry {
     await Promise.race([Promise.all(sockets.map(socket => socket.readyState === WebSocket.CLOSED ? Promise.resolve() : new Promise<void>(resolve => socket.once('close', () => resolve())))), new Promise(resolve => setTimeout(resolve, this.limits.closeGraceMs))]);
     for (const socket of sockets) if (socket.readyState !== WebSocket.CLOSED) socket.terminate();
     await this.documents.drain();
+    await this.presence.shutdown();
   }
 }
 declare module 'fastify' { interface FastifyRequest { realtimeEntry: Entry | null } }

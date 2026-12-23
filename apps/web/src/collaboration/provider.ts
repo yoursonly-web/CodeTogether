@@ -4,6 +4,7 @@ import { hashUpdate, isRole, isSequence, MAX_PACKET, MAX_UPDATE, packet, PROTOCO
 import type { Role } from './protocol.ts';
 import { base64, readRecovery, recoveryKey, retainTabRecovery, unbase64 } from './recovery.ts';
 import type { Recovery, RecoveryStorage } from './recovery.ts';
+import { BrowserPresence } from './presence.ts';
 
 export interface CollaborationSocket {
   readyState: number; bufferedAmount: number; binaryType: string;
@@ -34,6 +35,8 @@ export class CollaborationProvider {
   readonly localOrigin = {};
   readonly remoteOrigin = {};
   readonly undoManager = new Y.UndoManager([this.code, this.stdin], { trackedOrigins: new Set([this.localOrigin]), captureTimeout: 0 });
+  readonly presence: BrowserPresence;
+  private connectionId = '';
   epoch = '';
   private options: ProviderOptions;
   private socket?: CollaborationSocket;
@@ -69,6 +72,7 @@ export class CollaborationProvider {
   constructor(options: ProviderOptions) {
     if (!UUID.test(options.workspaceId) || !options.accountId) throw Error('Invalid collaboration identity');
     this.options = options;
+    this.presence = new BrowserPresence(options.accountId, () => this.emit());
     this.pace = options.paceMs ?? 80;
     this.doc.on('update', this.changed);
   }
@@ -94,6 +98,7 @@ export class CollaborationProvider {
     this.identityVerified = false;
     this.waitingSince = 0;
     this.flight = undefined; this.receiving = undefined; this.hashing = false;
+    this.presence.reset();
     const controller = new AbortController(); this.controller = controller;
     this.emit({ status: 'connecting' });
     const authTimer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? 10000); this.authTimer = authTimer;
@@ -114,7 +119,7 @@ export class CollaborationProvider {
       this.waitingSince = Date.now();
       socket.onopen = () => {
         if (!this.current(socket, generation)) return;
-        this.send({ type: 'hello', accountId: this.options.accountId });
+        this.send({ type: 'hello', accountId: this.options.accountId, presence: 1 });
       };
       socket.onmessage = event => {
         if (!this.current(socket, generation)) return;
@@ -135,6 +140,7 @@ export class CollaborationProvider {
     ++this.generation; this.controller?.abort(); this.detach();
     clearTimeout(this.authTimer);
     this.synced = false; this.authorized = false; this.receiving = undefined; this.flight = undefined;
+    this.presence.reset();
     this.waitingSince = 0;
     if (code === 4401) this.identityVerified = false;
     this.emit({ status: 'disconnected', message: 'Disconnected. Unconfirmed edits remain in account-scoped recovery.' });
@@ -182,6 +188,7 @@ export class CollaborationProvider {
           || input.mutations !== (input.role !== 'viewer')) throw Error();
         if (this.epoch && this.epoch !== input.epoch) { this.fail('Document epoch changed. Download recovery and reopen this workspace.'); return; }
         this.epoch = input.epoch; this.welcomed = true; this.authorized = true;
+        this.connectionId = typeof input.connectionId === 'string' ? input.connectionId : '';
         if (input.limits !== undefined) {
           const limits = input.limits as Record<string, number>;
           if (!limits || !Number.isInteger(limits.maxChunkBytes) || limits.maxChunkBytes < 256 || limits.maxChunkBytes > 4096
@@ -227,6 +234,11 @@ export class CollaborationProvider {
         if (input.code === 'RETRY_LATER') { this.disconnected(1013); break; }
         this.fail(`Update rejected (${input.code}). Download recovery before reopening.`); break;
       case 'pong': break;
+      case 'presence-ready':
+        if (!this.welcomed || !this.synced || input.version !== 1 || Object.keys(input).sort().join(',') !== 'clientId,type,version') throw Error();
+        this.presence.begin(input.clientId, this.connectionId); break;
+      case 'presence-members': case 'awareness':
+        this.presence.receive(input); break;
       default: throw Error();
     }
   }
@@ -242,7 +254,6 @@ export class CollaborationProvider {
     if (!this.synced || !this.idle || !this.authorized || this.receiving || this.socket?.readyState !== 1) return;
     if (this.socket.bufferedAmount > 65536) { this.disconnected(4408); return; }
     if (this.socket.bufferedAmount > 0 || Date.now() - this.sentAt < this.pace) return;
-    if (this.value.role === 'viewer') { if (Date.now() - this.sentAt > 10000) this.send({ type: 'ping' }); return; }
     const flight = this.flight;
     if (flight) {
       if (!flight.begun) { flight.begun = true; this.send({ type: 'sync', requestId: flight.requestId, epoch: flight.epoch, bytes: flight.bytes.length }); }
@@ -252,6 +263,9 @@ export class CollaborationProvider {
       }
       return;
     }
+    const presence = this.presence.next(this.chunkSize);
+    if (presence) { this.send(presence); return; }
+    if (this.value.role === 'viewer') { if (Date.now() - this.sentAt > 10000) this.send({ type: 'ping' }); return; }
     if (this.pending.length && !this.hashing) { void this.prepare(); return; }
     if (!this.pending.length && Date.now() - this.sentAt > 10000) this.send({ type: 'ping' });
   }
@@ -311,6 +325,7 @@ export class CollaborationProvider {
   }
   private fail(message: string) {
     this.halted = true; this.persist(); this.detach(); clearTimeout(this.retry);
+    this.presence.reset();
     this.emit({ status: 'rejected', message });
   }
   recoveryDownload(): string | null {
@@ -327,7 +342,7 @@ export class CollaborationProvider {
     if (this.disposed) return;
     this.persist(); this.disposed = true; ++this.generation;
     this.controller?.abort(); clearTimeout(this.authTimer); clearTimeout(this.retry); clearInterval(this.timer);
-    this.detach(); this.doc.off('update', this.changed); this.undoManager.destroy(); this.doc.destroy(); this.listeners.clear();
+    this.detach(); this.presence.destroy(); this.doc.off('update', this.changed); this.undoManager.destroy(); this.doc.destroy(); this.listeners.clear();
   }
 }
 

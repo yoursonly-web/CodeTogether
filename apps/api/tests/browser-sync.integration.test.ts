@@ -87,7 +87,7 @@ test('browser collaboration provider with authenticated PostgreSQL WebSockets', 
     await until(() => owner.provider.state.canEdit && viewer.provider.state.status === 'read-only');
     editText(owner.provider.code, 'live content', owner.provider.localOrigin);
     await until(() => viewer.provider.code.toString() === 'live content');
-    assert.equal(viewer.sent.length, 1); assert.equal(viewer.provider.state.canEdit, false);
+    assert.equal(viewer.sent.filter(frame => typeof frame !== 'string' || JSON.parse(frame).type === 'sync').length, 0); assert.equal(viewer.provider.state.canEdit, false);
     owner.provider.destroy(); viewer.provider.destroy();
   });
   await t.test('lost ACK with delivered IDLE recovers through fresh authenticated reconnect and durable replay', async () => {
