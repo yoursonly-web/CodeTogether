@@ -227,6 +227,4 @@ scripts/         Local database helpers
 - Desktop browsers are the intended coding environment; a responsive layout does not establish full mobile-editor support.
 - Local verification does not establish production deployment, complete accessibility coverage, or production-scale performance.
 
-## License
 
-No project license has been selected. Third-party dependencies retain their respective licenses.
